@@ -499,9 +499,42 @@ func TestEveryTargetIsHarvested(t *testing.T) {
 }
 
 func TestComputeDeclaresNoResources(t *testing.T) {
-	out, err := compute(t, nil, &stubHarvester{}, nil, nil).Declare(nil)
+	out, err := compute(
+		t, execadaptermock.NewMockRunner(t), &stubHarvester{}, fsadaptermock.NewMockFS(t), gitadaptermock.NewMockGit(t),
+	).Declare(nil)
 	require.NoError(t, err)
 	require.Empty(t, out.Resources)
+}
+
+func TestANilRunnerFileSystemOrGitIsRefusedByNameAtConstruction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		runner execadapter.Runner
+		fs     fsadapter.FS
+		git    gitadapter.Git
+		want   string
+	}{
+		{
+			name: "runner", runner: nil, fs: fsadaptermock.NewMockFS(t), git: gitadaptermock.NewMockGit(t),
+			want: "building the compute controller: it was handed no runner, and every target runs through one",
+		},
+		{
+			name: "file system", runner: execadaptermock.NewMockRunner(t), fs: nil, git: gitadaptermock.NewMockGit(t),
+			want: "building the compute controller: it was handed no file system, " +
+				"and every checkout gets its .envrc through one",
+		},
+		{
+			name: "git", runner: execadaptermock.NewMockRunner(t), fs: fsadaptermock.NewMockFS(t), git: nil,
+			want: "building the compute controller: it was handed no git, " +
+				"and every checkout is asked whether it ignores .envrc through one",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl, err := computecontroller.New(tc.runner, &stubHarvester{}, tc.fs, tc.git, time.Now)
+			require.EqualError(t, err, tc.want)
+			require.Nil(t, ctrl)
+		})
+	}
 }
 
 func TestANilHarvesterIsRefusedByNameAtConstruction(t *testing.T) {

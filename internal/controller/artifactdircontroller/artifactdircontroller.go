@@ -26,8 +26,14 @@ type Controller struct {
 	fs fsadapter.FS
 }
 
-func New(fs fsadapter.FS) *Controller {
-	return &Controller{fs: fs}
+func New(fs fsadapter.FS) (*Controller, error) {
+	if fs == nil {
+		return nil, errors.New(
+			"building the artifact directory controller: it was handed no file system, " +
+				"and every artifact is copied through one")
+	}
+
+	return &Controller{fs: fs}, nil
 }
 
 func (c *Controller) Put(in citypes.ArtifactPutInput) (citypes.ArtifactPutOutput, error) {

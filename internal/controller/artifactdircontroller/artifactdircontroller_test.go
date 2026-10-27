@@ -17,6 +17,24 @@ import (
 
 var errBoom = errors.New("boom")
 
+func artifactDir(t *testing.T, fs fsadapter.FS) *artifactdircontroller.Controller {
+	t.Helper()
+
+	ctrl, err := artifactdircontroller.New(fs)
+	require.NoError(t, err)
+
+	return ctrl
+}
+
+func TestANilFileSystemIsRefusedByNameAtConstruction(t *testing.T) {
+	t.Parallel()
+
+	ctrl, err := artifactdircontroller.New(nil)
+	require.EqualError(t, err, "building the artifact directory controller: it was handed no file system, "+
+		"and every artifact is copied through one")
+	require.Nil(t, ctrl)
+}
+
 func theDiskFailingAt(t *testing.T, failing string) *fsadaptermock.MockFS {
 	t.Helper()
 
@@ -145,17 +163,17 @@ func TestAFailureMovingAnArtifactNamesItsPathAndKeepsTheCause(t *testing.T) {
 			put := citypes.ArtifactPutInput{Revision: "rev1", Root: root, Artifacts: []forge.Artifact{artifact}}
 
 			if !tc.get {
-				_, err := artifactdircontroller.New(theDiskFailingAt(t, tc.failing)).Put(put)
+				_, err := artifactDir(t, theDiskFailingAt(t, tc.failing)).Put(put)
 				require.ErrorIs(t, err, errBoom)
 				require.EqualError(t, err, tc.want)
 
 				return
 			}
 
-			kept, err := artifactdircontroller.New(fsadapter.New()).Put(put)
+			kept, err := artifactDir(t, fsadapter.New()).Put(put)
 			require.NoError(t, err)
 
-			_, err = artifactdircontroller.New(theDiskFailingAt(t, tc.failing)).Get(citypes.ArtifactGetInput{
+			_, err = artifactDir(t, theDiskFailingAt(t, tc.failing)).Get(citypes.ArtifactGetInput{
 				Revision: "rev1", Root: root, Artifacts: kept.Artifacts,
 			})
 			require.ErrorIs(t, err, errBoom)
@@ -169,7 +187,7 @@ func TestAGetWhoseCopyLandsWithDifferentBytesIsRefused(t *testing.T) {
 
 	root, file, _ := aRootHoldingAFileAndAnImageLayout(t)
 
-	kept, err := artifactdircontroller.New(fsadapter.New()).Put(citypes.ArtifactPutInput{
+	kept, err := artifactDir(t, fsadapter.New()).Put(citypes.ArtifactPutInput{
 		Revision: "rev1", Root: root, Artifacts: []forge.Artifact{file},
 	})
 	require.NoError(t, err)
@@ -181,7 +199,7 @@ func TestAGetWhoseCopyLandsWithDifferentBytesIsRefused(t *testing.T) {
 		return disk.WriteFile(path, append(data, '!'))
 	}).Once()
 
-	_, err = artifactdircontroller.New(corrupting).Get(citypes.ArtifactGetInput{
+	_, err = artifactDir(t, corrupting).Get(citypes.ArtifactGetInput{
 		Revision: "rev1", Root: root, Artifacts: kept.Artifacts,
 	})
 	require.ErrorIs(t, err, artifactdircontroller.ErrArtifactSum)
@@ -195,7 +213,7 @@ func TestAnAbsolutePathOutsideTheRootPassesThroughUncopied(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "tool")
 	require.NoError(t, os.WriteFile(outside, []byte("bytes"), 0o600))
 
-	put, err := artifactdircontroller.New(fsadapter.New()).Put(citypes.ArtifactPutInput{
+	put, err := artifactDir(t, fsadapter.New()).Put(citypes.ArtifactPutInput{
 		Revision: "rev1", Root: root,
 		Artifacts: []forge.Artifact{{Name: "tool", Type: "binary", Location: outside}},
 	})
@@ -213,7 +231,7 @@ func TestPutThenGetRoundTripsAFileByRevision(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, rel), []byte("bytes"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "member", "generated"), 0o750))
 
-	ctrl := artifactdircontroller.New(fsadapter.New())
+	ctrl := artifactDir(t, fsadapter.New())
 
 	put, err := ctrl.Put(citypes.ArtifactPutInput{
 		Revision: "rev1", Root: root,
@@ -253,7 +271,7 @@ func TestAnImageLayoutTravelsAsATree(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, layout, "index.json"), []byte("{}"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, layout, "blobs", "sha256", "abc"), []byte("layer"), 0o600))
 
-	ctrl := artifactdircontroller.New(fsadapter.New())
+	ctrl := artifactDir(t, fsadapter.New())
 
 	put, err := ctrl.Put(citypes.ArtifactPutInput{
 		Revision: "rev1", Root: root,
@@ -277,7 +295,7 @@ func TestAnImageLayoutTravelsAsATree(t *testing.T) {
 func TestGetRefusesALocationNoPutAnswered(t *testing.T) {
 	t.Parallel()
 
-	ctrl := artifactdircontroller.New(fsadapter.New())
+	ctrl := artifactDir(t, fsadapter.New())
 
 	_, err := ctrl.Get(citypes.ArtifactGetInput{
 		Revision: "rev1", Root: t.TempDir(),
@@ -296,7 +314,7 @@ func TestGetRefusesALocationNoPutAnswered(t *testing.T) {
 func TestPutNeedsARevision(t *testing.T) {
 	t.Parallel()
 
-	_, err := artifactdircontroller.New(fsadapter.New()).Put(citypes.ArtifactPutInput{Root: t.TempDir()})
+	_, err := artifactDir(t, fsadapter.New()).Put(citypes.ArtifactPutInput{Root: t.TempDir()})
 	require.Error(t, err)
 }
 
@@ -304,7 +322,7 @@ func TestGetSkipsWhatThisRunNeverPut(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	ctrl := artifactdircontroller.New(fsadapter.New())
+	ctrl := artifactDir(t, fsadapter.New())
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "member", "build", "bin"), 0o750))
 	require.NoError(t, os.WriteFile(
@@ -338,7 +356,7 @@ func TestPutThenGetKeepsTheExecutableBit(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	ctrl := artifactdircontroller.New(fsadapter.New())
+	ctrl := artifactDir(t, fsadapter.New())
 	rel := filepath.Join("member", "build", "bin", "server")
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "member", "build", "bin"), 0o750))

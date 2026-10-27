@@ -421,6 +421,18 @@ type Controller struct {
 func New(
 	api func(spec Spec) githubadapter.API, fs fsadapter.FS, now func() time.Time, sleep func(time.Duration),
 ) (*Controller, error) {
+	if api == nil {
+		return nil, errors.New(
+			"building the workflow controller: it was handed no github client builder, " +
+				"and every dispatch reaches github through one")
+	}
+
+	if fs == nil {
+		return nil, errors.New(
+			"building the workflow controller: it was handed no file system, " +
+				"and every container file is read through one")
+	}
+
 	if now == nil {
 		return nil, errors.New(
 			"building the workflow controller: it was handed no clock, " +

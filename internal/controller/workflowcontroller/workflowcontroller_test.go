@@ -178,7 +178,7 @@ func TestAContainerFileResolvesThePinThroughTheFSTheConstructorReceived(t *testi
 	fs.EXPECT().ReadFile(filepath.Join(root, ".forge", "toolchain-image")).
 		Return([]byte("ghcr.io/an-owner/a-toolchain:v9.9.9\n"), nil)
 
-	c := workflow(t, nil, fs, time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fs, time.Now, time.Sleep)
 
 	spec := specMap(t)
 	spec["container"] = map[string]any{"file": ".forge/toolchain-image"}
@@ -206,7 +206,7 @@ func TestAMissingContainerFileNamesTheSyncThatWritesIt(t *testing.T) {
 	fs := fsadaptermock.NewMockFS(t)
 	fs.EXPECT().ReadFile(filepath.Join(root, ".forge", "toolchain-image")).Return(nil, os.ErrNotExist)
 
-	c := workflow(t, nil, fs, time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fs, time.Now, time.Sleep)
 
 	spec := specMap(t)
 	spec["container"] = map[string]any{"file": ".forge/toolchain-image"}
@@ -222,7 +222,7 @@ func TestAnEmptyContainerFileIsRefused(t *testing.T) {
 	fs := fsadaptermock.NewMockFS(t)
 	fs.EXPECT().ReadFile(filepath.Join(root, ".forge", "toolchain-image")).Return([]byte("\n"), nil)
 
-	c := workflow(t, nil, fs, time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fs, time.Now, time.Sleep)
 
 	spec := specMap(t)
 	spec["container"] = map[string]any{"file": ".forge/toolchain-image"}
@@ -331,7 +331,7 @@ func specMap(t *testing.T) map[string]any {
 func TestDeclareEmitsEveryGitHubResource(t *testing.T) {
 	t.Parallel()
 
-	c := workflow(t, nil, fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	spec := specMap(t)
 	spec["secrets"] = []any{map[string]any{"name": "FORGE_CI_GITHUB_TOKEN"}}
@@ -391,26 +391,46 @@ func workflow(
 	return c
 }
 
-func TestANilClockOrSleepIsRefusedByNameAtConstruction(t *testing.T) {
+func unusedAPI(t *testing.T) func(workflowcontroller.Spec) githubadapter.API {
+	t.Helper()
+
+	api := githubadaptermock.NewMockAPI(t)
+
+	return func(workflowcontroller.Spec) githubadapter.API { return api }
+}
+
+func TestANilDependencyIsRefusedByNameAtConstruction(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		api   func(workflowcontroller.Spec) githubadapter.API
+		fs    fsadapter.FS
 		now   func() time.Time
 		sleep func(time.Duration)
 		want  string
 	}{
 		{
-			name: "clock", now: nil, sleep: time.Sleep,
+			name: "github client builder", api: nil, fs: fsadaptermock.NewMockFS(t), now: time.Now, sleep: time.Sleep,
+			want: "building the workflow controller: it was handed no github client builder, " +
+				"and every dispatch reaches github through one",
+		},
+		{
+			name: "file system", api: unusedAPI(t), fs: nil, now: time.Now, sleep: time.Sleep,
+			want: "building the workflow controller: it was handed no file system, " +
+				"and every container file is read through one",
+		},
+		{
+			name: "clock", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), now: nil, sleep: time.Sleep,
 			want: "building the workflow controller: it was handed no clock, " +
 				"and every dispatch measures its wait through one",
 		},
 		{
-			name: "sleep", now: time.Now, sleep: nil,
+			name: "sleep", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), now: time.Now, sleep: nil,
 			want: "building the workflow controller: it was handed no sleep, " +
 				"and every dispatch waits between polls through one",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := workflowcontroller.New(nil, fsadaptermock.NewMockFS(t), tc.now, tc.sleep)
+			c, err := workflowcontroller.New(tc.api, tc.fs, tc.now, tc.sleep)
 			require.EqualError(t, err, tc.want)
 			require.Nil(t, c)
 		})
@@ -528,7 +548,7 @@ func TestRunErrorsWhenTheMachineryBreaks(t *testing.T) {
 func TestRunRefusesMissingRunnerOrTargets(t *testing.T) {
 	t.Parallel()
 
-	c := workflow(t, nil, fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	in := runInput(map[string]any{"repo": "o/r"})
 	_, err := c.Run(t.Context(), in)
@@ -579,7 +599,7 @@ func TestRenderFanOutDefaultsTheTagPattern(t *testing.T) {
 func TestDeclareRefusesANamelessSecret(t *testing.T) {
 	t.Parallel()
 
-	c := workflow(t, nil, fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	spec := specMap(t)
 	spec["secrets"] = []any{map[string]any{"fromEnv": "X"}}
@@ -591,7 +611,7 @@ func TestDeclareRefusesANamelessSecret(t *testing.T) {
 func TestRunRefusesABrokenTarget(t *testing.T) {
 	t.Parallel()
 
-	c := workflow(t, nil, fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	in := runInput(specMap(t))
 	in.Targets = []citypes.Target{{Alias: "none", Args: []string{"x"}}}
@@ -676,7 +696,7 @@ func TestRunPinsTheRevisionShasInTheScript(t *testing.T) {
 func TestRunRefusesADirtyRevision(t *testing.T) {
 	t.Parallel()
 
-	c := workflow(t, nil, fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
+	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	in := runInput(specMap(t))
 	in.Revision = "abc123-dirty"

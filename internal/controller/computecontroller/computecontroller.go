@@ -32,6 +32,24 @@ func New(
 	runner execadapter.Runner, harvester forgeadapter.Harvester, fs fsadapter.FS, git gitadapter.Git,
 	now func() time.Time,
 ) (*Controller, error) {
+	if runner == nil {
+		return nil, errors.New(
+			"building the compute controller: it was handed no runner, " +
+				"and every target runs through one")
+	}
+
+	if fs == nil {
+		return nil, errors.New(
+			"building the compute controller: it was handed no file system, " +
+				"and every checkout gets its .envrc through one")
+	}
+
+	if git == nil {
+		return nil, errors.New(
+			"building the compute controller: it was handed no git, " +
+				"and every checkout is asked whether it ignores .envrc through one")
+	}
+
 	if harvester == nil {
 		return nil, errors.New(
 			"building the compute controller: it was handed no harvester, " +

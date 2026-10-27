@@ -19,7 +19,7 @@ func NewHandlers() Handlers {
 	files := fsadapter.New()
 	runner := execadapter.New()
 	ctrl, built := computecontroller.New(runner, forgeadapter.New(files), files, gitadapter.New(runner), time.Now)
-	artifactDir := artifactdircontroller.New(files)
+	artifactDir, artifactDirBuilt := artifactdircontroller.New(files)
 
 	return Handlers{
 		Declare: func(_ context.Context, in DeclareInput) (*DeclareOutput, error) {
@@ -60,6 +60,10 @@ func NewHandlers() Handlers {
 			return result, nil
 		},
 		Put: func(_ context.Context, in ArtifactPutInput) (*ArtifactPutOutput, error) {
+			if artifactDirBuilt != nil {
+				return nil, artifactDirBuilt
+			}
+
 			artifacts, err := toArtifacts(in.Artifacts)
 			if err != nil {
 				return nil, err
@@ -80,6 +84,10 @@ func NewHandlers() Handlers {
 			return &ArtifactPutOutput{Artifacts: wire}, nil
 		},
 		Get: func(_ context.Context, in ArtifactGetInput) (*ArtifactGetOutput, error) {
+			if artifactDirBuilt != nil {
+				return nil, artifactDirBuilt
+			}
+
 			artifacts, err := toArtifacts(in.Artifacts)
 			if err != nil {
 				return nil, err

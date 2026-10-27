@@ -19,7 +19,7 @@ func NewHandlers() Handlers {
 		return githubadapter.New(nil, spec.APIBaseURL, citypes.SecretFromEnv(spec.TokenEnv))
 	}, disk, time.Now, time.Sleep)
 
-	artifactDir := artifactdircontroller.New(disk)
+	artifactDir, artifactDirBuilt := artifactdircontroller.New(disk)
 
 	return Handlers{
 		Declare: func(_ context.Context, in DeclareInput) (*DeclareOutput, error) {
@@ -51,6 +51,10 @@ func NewHandlers() Handlers {
 			}, nil
 		},
 		Put: func(_ context.Context, in ArtifactPutInput) (*ArtifactPutOutput, error) {
+			if artifactDirBuilt != nil {
+				return nil, artifactDirBuilt
+			}
+
 			artifacts, err := toArtifacts(in.Artifacts)
 			if err != nil {
 				return nil, err
@@ -71,6 +75,10 @@ func NewHandlers() Handlers {
 			return &ArtifactPutOutput{Artifacts: wire}, nil
 		},
 		Get: func(_ context.Context, in ArtifactGetInput) (*ArtifactGetOutput, error) {
+			if artifactDirBuilt != nil {
+				return nil, artifactDirBuilt
+			}
+
 			artifacts, err := toArtifacts(in.Artifacts)
 			if err != nil {
 				return nil, err
