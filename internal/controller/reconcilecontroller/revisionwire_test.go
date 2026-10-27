@@ -49,9 +49,6 @@ func TestAnEmptyRevisionOmitsWhatItDoesNotHave(t *testing.T) {
 		"a nil map or slice travels as null and a reader must not have to handle it")
 }
 
-// The semantic rules live in forge-revision-spec's validator and are asserted
-// there against fixtures. Nothing checked that what forge-ci actually mints
-// obeys them, which is the half that matters.
 func semanticErrors(t *testing.T, revision citypes.Revision) []string {
 	t.Helper()
 
@@ -136,9 +133,6 @@ func TestSemanticErrorsCatchesEachRule(t *testing.T) {
 	}
 }
 
-// TestWhatIsActuallyMintedSatisfiesTheContract closes the loop. The rules were
-// asserted against fixtures in forge-revision-spec and against the helper
-// above, and neither of those runs the code that mints a revision for real.
 func TestWhatIsActuallyMintedSatisfiesTheContract(t *testing.T) {
 	t.Parallel()
 
@@ -167,10 +161,9 @@ func TestWhatIsActuallyMintedSatisfiesTheContract(t *testing.T) {
 					return "", nil
 				}).Maybe()
 
-			c := New(nil, git, func() time.Time { return time.Unix(0, 0).UTC() })
+			c, err := New(nil, git, func() time.Time { return time.Unix(0, 0).UTC() })
+			require.NoError(t, err)
 
-			// Declared out of order on purpose. Minting appends dirty in
-			// declaration order, so a sorted list here would prove nothing.
 			p := config.Pipeline{Name: "demo", Repos: []config.Repo{
 				{Name: "zeta", URL: "u"},
 				{Name: "alpha", URL: "u"},

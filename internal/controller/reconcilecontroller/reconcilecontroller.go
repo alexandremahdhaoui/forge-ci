@@ -130,12 +130,14 @@ type Controller struct {
 	state sync.Mutex
 }
 
-func New(caller engineadapter.Caller, git gitadapter.Git, now func() time.Time) *Controller {
+func New(caller engineadapter.Caller, git gitadapter.Git, now func() time.Time) (*Controller, error) {
 	if now == nil {
-		now = time.Now
+		return nil, errors.New(
+			"building the reconcile controller: it was handed no clock, " +
+				"and every revision, run and release records its time through one")
 	}
 
-	return &Controller{caller: caller, git: git, fs: fsadapter.New(), now: now}
+	return &Controller{caller: caller, git: git, fs: fsadapter.New(), now: now}, nil
 }
 
 func (c *Controller) Apply(

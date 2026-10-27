@@ -45,7 +45,7 @@ func gitAt(t *testing.T, sha string, previous ...string) *gitadaptermock.MockGit
 
 func TestEveryStageRunsInOrderAndAdvances(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	report, err := c.Apply(context.Background(), pipeline(
 		stage("build", substage("default", []string{"build"})),
@@ -61,7 +61,7 @@ func TestEveryStageRunsInOrderAndAdvances(t *testing.T) {
 
 func TestTheRevisionIsRecordedAndStable(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	first, err := c.Apply(context.Background(), pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
@@ -78,11 +78,11 @@ func TestANewCommitIsANewRevision(t *testing.T) {
 	f := newFakeEngines(t)
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
-	before, err := reconcilecontroller.New(f.caller(), gitAt(t, "aaa"), clock()).
+	before, err := reconcile(t, f.caller(), gitAt(t, "aaa"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 
-	after, err := reconcilecontroller.New(f.caller(), gitAt(t, "bbb"), clock()).
+	after, err := reconcile(t, f.caller(), gitAt(t, "bbb"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.NotEqual(t, before.Revision.ID, after.Revision.ID)
@@ -92,12 +92,12 @@ func TestAPassedSubstageIsNotRunAgain(t *testing.T) {
 	f := newFakeEngines(t)
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.counted(call{uriCompute, "run"}))
 
-	_, err = reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	_, err = reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.counted(call{uriCompute, "run"}))
@@ -107,7 +107,7 @@ func TestAFailedSubstageStopsTheRestOfThePipeline(t *testing.T) {
 	f := newFakeEngines(t)
 	f.runOutputs["build/default"] = citypes.RunOutput{Status: citypes.StatusFailed, Message: "two tests failed"}
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), pipeline(
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), pipeline(
 		stage("build", substage("default", []string{"build"})),
 		stage("self", substage("default", []string{"self"})),
 	), "/work", plain)
@@ -124,12 +124,12 @@ func TestAFailedSubstageIsRetriedOnTheNextApply(t *testing.T) {
 
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 
 	delete(f.runOutputs, "build/default")
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.True(t, report.Advanced())
 	require.Equal(t, 2, f.counted(call{uriCompute, "run"}))
@@ -138,7 +138,7 @@ func TestAFailedSubstageIsRetriedOnTheNextApply(t *testing.T) {
 func TestGatesRunAfterTheSubstageAndAreRecorded(t *testing.T) {
 	f := newFakeEngines(t)
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("prod", substage("eu-a", []string{"build"}, "approve"))), "/work", plain)
 	require.NoError(t, err)
 	require.Len(t, report.Stages[0].Runs[0].Gates, 1)
@@ -150,7 +150,7 @@ func TestAPendingGateBlocksTheStage(t *testing.T) {
 	f := newFakeEngines(t)
 	f.gateStatus = citypes.StatusPending
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(
 			stage("prod", substage("eu-a", []string{"build"}, "approve")),
 			stage("after", substage("default", []string{"self"})),
@@ -167,12 +167,12 @@ func TestAPendingGateIsRetriedOnTheNextApply(t *testing.T) {
 
 	p := pipeline(stage("prod", substage("eu-a", []string{"build"}, "approve")))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 
 	f.gateStatus = citypes.StatusPassed
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.True(t, report.Advanced())
 }
@@ -180,7 +180,7 @@ func TestAPendingGateIsRetriedOnTheNextApply(t *testing.T) {
 func TestManySubstagesAllRun(t *testing.T) {
 	f := newFakeEngines(t)
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("prod",
 			config.Substage{
 				Name: "eu-a", Engine: "here", Targets: []string{"build"},
@@ -199,7 +199,7 @@ func TestManySubstagesAllRun(t *testing.T) {
 func TestOwnershipIsRecordedAndFedBackToTheManager(t *testing.T) {
 	f := newFakeEngines(t)
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
 
@@ -215,7 +215,7 @@ func TestAManagerRefusalStopsTheApply(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriManager, "reconcile"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), `manager "local"`)
@@ -226,7 +226,7 @@ func TestAChangedReconcileStopsTheApplyBeforeTheRevision(t *testing.T) {
 	f.reconcileChanged = true
 	f.reconcilePublished = true
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err, "a corrected drift is not a failure")
 
@@ -247,7 +247,7 @@ func TestAChangedButUnpublishedReconcileContinues(t *testing.T) {
 	f := newFakeEngines(t)
 	f.reconcileChanged = true
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
 
@@ -268,7 +268,7 @@ func TestAChangedButUnpublishedReconcileContinues(t *testing.T) {
 func TestAnUnchangedReconcileRunsTheWholePipeline(t *testing.T) {
 	f := newFakeEngines(t)
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
 	require.False(t, report.Superseded)
@@ -280,7 +280,7 @@ func TestADeclareFailureNamesTheEngine(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriCompute, "declare"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), `engine "here"`)
@@ -293,7 +293,7 @@ func TestAnUnknownComputeEngineIsReported(t *testing.T) {
 		Name: "default", Engine: "missing", Targets: []string{"build"},
 	}))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.ErrorIs(t, err, reconcilecontroller.ErrEngine)
 	require.Contains(t, err.Error(), `stage "build" substage "default"`)
 }
@@ -305,7 +305,7 @@ func TestAWrongPortIsReported(t *testing.T) {
 		Name: "default", Engine: "st", Targets: []string{"build"},
 	}))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "is a state engine, want compute")
 }
@@ -316,7 +316,7 @@ func TestAnUnknownManagerIsReported(t *testing.T) {
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 	p.Engines[0].Manager = "ghost"
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.ErrorIs(t, err, reconcilecontroller.ErrEngine)
 	require.Contains(t, err.Error(), `manager "ghost"`)
 }
@@ -326,7 +326,7 @@ func TestAGitFailureNamesTheRepo(t *testing.T) {
 	git := gitadaptermock.NewMockGit(t)
 	git.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("", errBoom).Once()
 
-	_, err := reconcilecontroller.New(f.caller(), git, clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), git, clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), "resolving the revision of golden-rust")
@@ -337,7 +337,7 @@ func TestWithoutAPromotionEngineEveryPassingSubstageAdvances(t *testing.T) {
 
 	p := pipeline(config.Stage{Name: "build", Substages: []config.Substage{substage("default", []string{"build"})}})
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.True(t, report.Advanced())
 	require.Contains(t, report.Stages[0].Reason, "passed every substage")
@@ -349,7 +349,7 @@ func TestWithoutAPromotionEngineAFailureStillBlocks(t *testing.T) {
 
 	p := pipeline(config.Stage{Name: "build", Substages: []config.Substage{substage("default", []string{"build"})}})
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.False(t, report.Advanced())
 	require.Contains(t, report.Stages[0].Reason, "not finished")
@@ -363,7 +363,7 @@ func TestAnUnknownPromotionEngineIsReported(t *testing.T) {
 		Substages: []config.Substage{substage("default", []string{"build"})},
 	})
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.ErrorIs(t, err, reconcilecontroller.ErrEngine)
 }
 
@@ -372,14 +372,14 @@ func TestAnUnknownGateEngineIsReported(t *testing.T) {
 
 	p := pipeline(stage("prod", substage("eu-a", []string{"build"}, "ghost")))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.ErrorIs(t, err, reconcilecontroller.ErrEngine)
 }
 
 func TestTheRunEngineIsGivenTheCheckoutsAndTargets(t *testing.T) {
 	f := newFakeEngines(t)
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
 
@@ -397,7 +397,7 @@ func TestAStateFailureIsNamed(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriState, "get"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), `state engine "st"`)
@@ -407,7 +407,7 @@ func TestARunEngineFailureIsNamed(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriCompute, "run"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), `stage "build" substage "default"`)
@@ -417,7 +417,7 @@ func TestCorruptStateIsReportedNotIgnored(t *testing.T) {
 	f := newFakeEngines(t)
 	f.store["owned/resources"] = "not json"
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "reading the ownership record")
@@ -427,12 +427,12 @@ func TestACorruptRunRecordIsReported(t *testing.T) {
 	f := newFakeEngines(t)
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 
 	f.store["run/"+revisionOf(t, f)+"/build/default"] = "not json"
 
-	_, err = reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err = reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "reading run")
 }
@@ -451,13 +451,13 @@ func revisionOf(t *testing.T, f *fakeEngines) string {
 	return ""
 }
 
-func TestANilClockFallsBackToTheRealOne(t *testing.T) {
+func TestANilClockIsRefusedByNameAtConstruction(t *testing.T) {
 	f := newFakeEngines(t)
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), nil).Apply(context.Background(),
-		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
-	require.NoError(t, err)
-	require.False(t, report.Revision.CreatedAt.IsZero())
+	c, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), nil)
+	require.EqualError(t, err, "building the reconcile controller: it was handed no clock, "+
+		"and every revision, run and release records its time through one")
+	require.Nil(t, c)
 }
 
 func TestAnUnknownTargetAliasIsSkippedRatherThanSentAsAnEmptyTarget(t *testing.T) {
@@ -465,7 +465,7 @@ func TestAnUnknownTargetAliasIsSkippedRatherThanSentAsAnEmptyTarget(t *testing.T
 
 	p := pipeline(stage("build", substage("default", []string{"build", "ghost"})))
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.counted(call{uriCompute, "run"}))
 }
@@ -474,7 +474,7 @@ func TestAFailureWritingOwnershipIsReported(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriState, "put"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 }
@@ -483,7 +483,7 @@ func TestAGateEngineFailureIsReported(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriGate, "evaluate"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("prod", substage("eu-a", []string{"build"}, "approve"))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 }
@@ -492,7 +492,7 @@ func TestAPromotionEngineFailureIsReported(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriPromotion, "evaluate"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), `stage "build"`)
@@ -504,7 +504,7 @@ func TestAPipelineWithNoReposStillResolvesARevision(t *testing.T) {
 	p := pipeline(stage("build", substage("default", []string{"self"})))
 	p.Repos = nil
 
-	report, err := reconcilecontroller.New(f.caller(), noRepoGit(t), clock()).
+	report, err := reconcile(t, f.caller(), noRepoGit(t), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.NotEmpty(t, report.Revision.ID)
@@ -517,7 +517,7 @@ func TestTheRunOutputIsRecordedSoAFailureCanBeRead(t *testing.T) {
 		Status: citypes.StatusFailed, Message: "exited 1", Output: "two tests failed\n",
 	}
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.NoError(t, err)
 	require.Equal(t, "two tests failed\n", report.Stages[0].Runs[0].Output)
@@ -531,7 +531,7 @@ func TestAnUncommittedChangeIsANewRevisionAndReruns(t *testing.T) {
 	clean.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("abc", nil).Maybe()
 	clean.EXPECT().WorktreeHash(mock.Anything, mock.Anything).Return("", nil).Maybe()
 
-	first, err := reconcilecontroller.New(f.caller(), clean, clock()).Apply(context.Background(), p, "/work", plain)
+	first, err := reconcile(t, f.caller(), clean, clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.Empty(t, first.Revision.Dirty)
 	require.NotContains(t, first.Revision.ID, "-dirty")
@@ -541,7 +541,7 @@ func TestAnUncommittedChangeIsANewRevisionAndReruns(t *testing.T) {
 	dirty.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("abc", nil).Maybe()
 	dirty.EXPECT().WorktreeHash(mock.Anything, mock.Anything).Return("wt1", nil).Maybe()
 
-	second, err := reconcilecontroller.New(f.caller(), dirty, clock()).Apply(context.Background(), p, "/work", plain)
+	second, err := reconcile(t, f.caller(), dirty, clock()).Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.Equal(t, []string{"golden-rust"}, second.Revision.Dirty)
 	require.Contains(t, second.Revision.ID, "-dirty")
@@ -561,7 +561,7 @@ func TestEditingAgainIsAnotherRevision(t *testing.T) {
 		git.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("abc", nil).Maybe()
 		git.EXPECT().WorktreeHash(mock.Anything, mock.Anything).Return(worktree, nil).Maybe()
 
-		report, err := reconcilecontroller.New(f.caller(), git, clock()).Apply(context.Background(), p, "/work", plain)
+		report, err := reconcile(t, f.caller(), git, clock()).Apply(context.Background(), p, "/work", plain)
 		require.NoError(t, err)
 
 		ids[report.Revision.ID] = true
@@ -578,7 +578,7 @@ func TestAWorktreeFailureNamesTheRepo(t *testing.T) {
 	git.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("abc", nil).Once()
 	git.EXPECT().WorktreeHash(mock.Anything, mock.Anything).Return("", errBoom).Once()
 
-	_, err := reconcilecontroller.New(f.caller(), git, clock()).Apply(context.Background(),
+	_, err := reconcile(t, f.caller(), git, clock()).Apply(context.Background(),
 		pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 	require.Contains(t, err.Error(), "resolving the revision of golden-rust")
@@ -592,7 +592,7 @@ func TestSubstagesRunAtTheSameTime(t *testing.T) {
 		subs = append(subs, substage(name, []string{"build"}))
 	}
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), pipeline(stage("build", subs...)), "/work", plain)
 	require.NoError(t, err)
 	require.Len(t, report.Stages[0].Runs, 4)
@@ -603,7 +603,7 @@ func TestSubstagesRunAtTheSameTime(t *testing.T) {
 func TestTheReportKeepsSubstageOrderDespiteConcurrency(t *testing.T) {
 	f := newFakeEngines(t)
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), pipeline(stage("build",
 			substage("first", []string{"build"}),
 			substage("second", []string{"build"}),
@@ -621,7 +621,7 @@ func TestOneFailingSubstageStillReportsTheOthers(t *testing.T) {
 	f := newFakeEngines(t)
 	f.runOutputs["build/go"] = citypes.RunOutput{Status: citypes.StatusFailed, Message: "vet found a bug"}
 
-	report, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), pipeline(stage("build",
 			substage("rust", []string{"build"}),
 			substage("go", []string{"build"}),
@@ -636,7 +636,7 @@ func TestAFailedBuildStillHasARevision(t *testing.T) {
 	f := newFakeEngines(t)
 	f.runOutputs["build/default"] = citypes.RunOutput{Status: citypes.StatusFailed}
 
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	report, err := c.Apply(
 		context.Background(),
@@ -655,7 +655,7 @@ func TestAFailedBuildStillHasARevision(t *testing.T) {
 
 func TestEveryRunMintsOnceBeforeItsFirstStage(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	p := pipeline(
 		stage("build", substage("default", []string{"build"})),
@@ -675,7 +675,7 @@ func TestAStageThatDeclaresAReleasePublishesWhatItProved(t *testing.T) {
 
 	git := gitAt(t, "abc123", "v0.1.9")
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	p := releasingPipeline()
 
@@ -696,7 +696,7 @@ func TestAStageThatDeclaresAReleasePublishesWhatItProved(t *testing.T) {
 
 func TestIgnoredReposStayOutOfThePublish(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
 
 	p := releasingPipeline()
 	p.Repos = append(p.Repos, config.Repo{Name: "toolchain", URL: "git@example.com:toolchain.git"})
@@ -717,7 +717,7 @@ func TestAFailedStagePublishesNothing(t *testing.T) {
 	f := newFakeEngines(t)
 	f.runOutputs["build/default"] = citypes.RunOutput{Status: citypes.StatusFailed}
 
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	p := releasingPipeline()
 
@@ -730,7 +730,7 @@ func TestAFailedStagePublishesNothing(t *testing.T) {
 
 func TestAStageWithNoReleasePublishesNothing(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	report, err := c.Apply(
 		context.Background(),
@@ -748,7 +748,7 @@ func TestTheDefaultStrategyMovesThePatch(t *testing.T) {
 
 	git := gitAt(t, "abc123", "v0.2.4")
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	report, err := c.Apply(context.Background(),
 		releasingPipeline(), "/work", plain)
@@ -763,7 +763,7 @@ func TestTheMinorStrategyMovesTheMinor(t *testing.T) {
 
 	git := gitAt(t, "abc123", "v0.2.4")
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	p := releasingPipeline()
 	p.Versioning.Strategy = config.StrategyMinor
@@ -782,7 +782,7 @@ func TestTheSemanticStrategyReadsEveryMember(t *testing.T) {
 	git.EXPECT().SubjectsSince(mock.Anything, "/work/golden-go", "v0.2.4").
 		Return([]string{"feat: a new door"}, nil).Once()
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	p := releasingPipeline()
 	p.Repos = append(p.Repos, config.Repo{Name: "golden-go", URL: "https://example.com/golden-go"})
@@ -806,7 +806,7 @@ func TestACapClampsTheBumpInsteadOfStoppingTheRelease(t *testing.T) {
 	git.EXPECT().SubjectsSince(mock.Anything, mock.Anything, "v0.49.0").
 		Return([]string{"feat!: everything moved"}, nil).Maybe()
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	p := releasingPipeline()
 	p.Versioning.Strategy = config.StrategySemantic
@@ -825,7 +825,7 @@ func TestTheTagPrefixReachesTheEngine(t *testing.T) {
 	git := gitAt(t, "abc123", "v0.49.0")
 	git.EXPECT().LatestTag(mock.Anything, "/work", "forge").Return("v0.49.0", nil).Maybe()
 
-	c := reconcilecontroller.New(f.caller(), git, clock())
+	c := reconcile(t, f.caller(), git, clock())
 
 	p := releasingPipeline()
 	p.Versioning.TagPrefix = "forge"
@@ -838,7 +838,7 @@ func TestTheTagPrefixReachesTheEngine(t *testing.T) {
 
 func TestAWorkspaceThatNeverReleasedStartsAtTheFirstVersion(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123"), clock())
 
 	_, err := c.Apply(context.Background(),
 		releasingPipeline(), "/work", plain)
@@ -858,7 +858,7 @@ func TestOnlyABootstrapTellsTheManagerItMayWriteCredentials(t *testing.T) {
 		f := newFakeEngines(t)
 		f.declared = []citypes.Resource{file, secret}
 
-		_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock()).Apply(
+		_, err := reconcile(t, f.caller(), gitAt(t, "abc123"), clock()).Apply(
 			context.Background(),
 			pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 		require.NoError(t, err)
@@ -873,7 +873,7 @@ func TestOnlyABootstrapTellsTheManagerItMayWriteCredentials(t *testing.T) {
 		f := newFakeEngines(t)
 		f.declared = []citypes.Resource{file, secret}
 
-		_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc123"), clock()).Bootstrap(
+		_, err := reconcile(t, f.caller(), gitAt(t, "abc123"), clock()).Bootstrap(
 			context.Background(),
 			pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 		require.NoError(t, err)
@@ -887,13 +887,13 @@ func TestAnApplyThatReusedEveryRunReportsNothingNew(t *testing.T) {
 	f := newFakeEngines(t)
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
-	first, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	first, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.False(t, first.NothingNew, "the first apply executed the run")
 	require.Zero(t, first.Stages[0].Reused)
 
-	second, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	second, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Apply(context.Background(), p, "/work", plain)
 	require.NoError(t, err)
 	require.True(t, second.NothingNew, "every run was answered from the recorded state")
@@ -902,7 +902,7 @@ func TestAnApplyThatReusedEveryRunReportsNothingNew(t *testing.T) {
 
 func TestARunThatChangesNothingWritesNoRevisionRecord(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc"), clock())
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
 	first, err := c.Apply(context.Background(), p, "/work", plain)
@@ -921,7 +921,7 @@ func TestARunThatChangesNothingWritesNoRevisionRecord(t *testing.T) {
 
 func TestARevisionRecordThatDiffersBeyondItsTimestampIsRewritten(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc"), clock())
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
 	first, err := c.Apply(context.Background(), p, "/work", plain)
@@ -944,7 +944,7 @@ func TestARevisionRecordThatDiffersBeyondItsTimestampIsRewritten(t *testing.T) {
 
 func TestACorruptRevisionRecordIsReported(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc"), clock())
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
 	first, err := c.Apply(context.Background(), p, "/work", plain)
@@ -961,14 +961,14 @@ func TestAFailureReadingTheRevisionRecordIsReported(t *testing.T) {
 	f := newFakeEngines(t)
 	f.failOn[call{uriState, "get"}] = errBoom
 
-	_, err := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock()).
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
 		Bootstrap(context.Background(), pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
 	require.ErrorIs(t, err, errBoom)
 }
 
 func TestABootstrapThatChangesNothingWritesNoRevisionRecord(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc"), clock())
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 
 	_, err := c.Bootstrap(context.Background(), p, "/work", plain)
@@ -983,7 +983,7 @@ var evaluateOnly = reconcilecontroller.Options{Phase: reconcilecontroller.PhaseE
 
 func TestAnEvaluatePhaseThatChangesNothingWritesNoEvaluationRecord(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
 	p := releasingPipeline()
 
 	first, err := c.Apply(context.Background(), p, "/work", evaluateOnly)
@@ -1004,7 +1004,7 @@ func TestAnEvaluatePhaseThatChangesNothingWritesNoEvaluationRecord(t *testing.T)
 
 func TestAnEvaluationRecordThatDiffersBeyondItsTimestampIsRewritten(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
 	p := releasingPipeline()
 
 	first, err := c.Apply(context.Background(), p, "/work", evaluateOnly)
@@ -1029,7 +1029,7 @@ func TestAnEvaluationRecordThatDiffersBeyondItsTimestampIsRewritten(t *testing.T
 
 func TestACorruptEvaluationRecordIsReportedByTheEvaluatePhase(t *testing.T) {
 	f := newFakeEngines(t)
-	c := reconcilecontroller.New(f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
+	c := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
 	p := releasingPipeline()
 
 	first, err := c.Apply(context.Background(), p, "/work", evaluateOnly)

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/engineadaptermock"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -72,6 +74,17 @@ func newFakeEngines(t *testing.T) *fakeEngines {
 		gateStatus: citypes.StatusPassed,
 		failOn:     map[call]error{},
 	}
+}
+
+func reconcile(
+	t *testing.T, caller engineadapter.Caller, git gitadapter.Git, now func() time.Time,
+) *reconcilecontroller.Controller {
+	t.Helper()
+
+	c, err := reconcilecontroller.New(caller, git, now)
+	require.NoError(t, err)
+
+	return c
 }
 
 func (f *fakeEngines) caller() *engineadaptermock.MockCaller {

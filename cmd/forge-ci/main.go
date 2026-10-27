@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
@@ -22,17 +23,18 @@ var Version = "dev"
 func main() {
 	sourceDir := os.Getenv("FORGE_CI_SOURCE_DIR")
 
-	// The effective version pins engine go-run fallbacks: a go-install build
-	// carries its module version in build info even when ldflags stamped
-	// nothing, so every engine matches the CLI that spawned it.
 	caller := engineadapter.NewMCPCaller(sourceDir, engineversion.GetEffectiveVersion(Version), os.Stderr)
 	git := gitadapter.New(execadapter.New())
-	reconciler := reconcilecontroller.New(caller, git, nil)
+	reconciler, built := reconcilecontroller.New(caller, git, time.Now)
 
 	enginecli.Bootstrap(enginecli.Config{
 		Name:    "forge-ci",
 		Version: Version,
 		RunCLI: func() error {
+			if built != nil {
+				return built
+			}
+
 			applying := os.Getenv(clidriver.EnvInApply) != ""
 
 			if err := os.Setenv(clidriver.EnvInApply, "1"); err != nil {
@@ -50,13 +52,6 @@ func main() {
 	})
 }
 
-// githubFor builds the controller the generated release workflow calls, from
-// the credential the command names.
-//
-// The token is read here, from the variable a flag names, and nowhere else.
-// That is the whole difference from shelling out to a CLI: gh takes whatever
-// token variable the host carries and cannot be pointed at the one the
-// pipeline declared.
 func githubFor(git gitadapter.Git) clidriver.GitHubFor {
 	return func(tokenEnv, apiBaseURL string) clidriver.Publisher {
 		return releasecontroller.New(git, githubadapter.New(nil, apiBaseURL, citypes.SecretFromEnv(tokenEnv)))
