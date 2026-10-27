@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -452,32 +453,32 @@ func (c *Controller) recordEvaluation(
 		return err
 	}
 
-	same, err := sameEvaluationBeyondItsTimestamp(recorded, decision)
-	if err != nil {
-		return fmt.Errorf("comparing the evaluation for %s: %w", revision, err)
-	}
-
-	if same {
+	if reflect.DeepEqual(asRecorded(recorded), asRecorded(decision)) {
 		return nil
 	}
 
 	return c.writeEvaluation(ctx, index, revision, decision)
 }
 
-func sameEvaluationBeyondItsTimestamp(recorded, decided releaseDecision) (bool, error) {
-	recorded.Revision.CreatedAt = decided.Revision.CreatedAt
+func asRecorded(d releaseDecision) releaseDecision {
+	d.Revision.CreatedAt = time.Time{}
+	d.Revision.Repos = nilWhenEmpty(d.Revision.Repos)
+	d.Repos = nilWhenEmpty(d.Repos)
+	d.Trees = nilWhenEmpty(d.Trees)
 
-	was, err := json.Marshal(recorded)
-	if err != nil {
-		return false, err
+	if len(d.Revision.Dirty) == 0 {
+		d.Revision.Dirty = nil
 	}
 
-	is, err := json.Marshal(decided)
-	if err != nil {
-		return false, err
+	return d
+}
+
+func nilWhenEmpty(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
 	}
 
-	return string(was) == string(is), nil
+	return m
 }
 
 const KindDependencyLock = "dependency-lock"
