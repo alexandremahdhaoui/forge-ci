@@ -94,6 +94,72 @@ func (_c *MockFS_Chmod_Call) RunAndReturn(run func(path string, mode os.FileMode
 	return _c
 }
 
+// Digest provides a mock function for the type MockFS
+func (_mock *MockFS) Digest(path string) (string, int64, error) {
+	ret := _mock.Called(path)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Digest")
+	}
+
+	var r0 string
+	var r1 int64
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(string) (string, int64, error)); ok {
+		return returnFunc(path)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) string); ok {
+		r0 = returnFunc(path)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) int64); ok {
+		r1 = returnFunc(path)
+	} else {
+		r1 = ret.Get(1).(int64)
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) error); ok {
+		r2 = returnFunc(path)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockFS_Digest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Digest'
+type MockFS_Digest_Call struct {
+	*mock.Call
+}
+
+// Digest is a helper method to define mock.On call
+//   - path string
+func (_e *MockFS_Expecter) Digest(path any) *MockFS_Digest_Call {
+	return &MockFS_Digest_Call{Call: _e.mock.On("Digest", path)}
+}
+
+func (_c *MockFS_Digest_Call) Run(run func(path string)) *MockFS_Digest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFS_Digest_Call) Return(s string, n int64, err error) *MockFS_Digest_Call {
+	_c.Call.Return(s, n, err)
+	return _c
+}
+
+func (_c *MockFS_Digest_Call) RunAndReturn(run func(path string) (string, int64, error)) *MockFS_Digest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Exists provides a mock function for the type MockFS
 func (_mock *MockFS) Exists(path string) (bool, error) {
 	ret := _mock.Called(path)

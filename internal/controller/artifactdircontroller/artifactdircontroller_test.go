@@ -105,6 +105,13 @@ func theDiskFailingAt(t *testing.T, failing string) *fsadaptermock.MockFS {
 
 		return disk.Chmod(path, mode)
 	}).Maybe()
+	fs.EXPECT().Digest(mock.Anything).RunAndReturn(func(path string) (string, int64, error) {
+		if err := broken("Digest"); err != nil {
+			return "", 0, err
+		}
+
+		return disk.Digest(path)
+	}).Maybe()
 
 	return fs
 }
@@ -144,6 +151,7 @@ func TestAFailureMovingAnArtifactNamesItsPathAndKeepsTheCause(t *testing.T) {
 		{name: "getting a file whose copy cannot be found", get: true, failing: "Exists", want: "getting member/bin/tool: boom"},
 		{name: "getting a file whose copy cannot be inspected", get: true, failing: "IsDir", want: "getting member/bin/tool: boom"},
 		{name: "getting a file whose copy cannot be read", get: true, failing: "ReadFile", want: "getting member/bin/tool: boom"},
+		{name: "getting a file whose bytes cannot be digested", get: true, failing: "Digest", want: "getting member/bin/tool: boom"},
 		{name: "getting a tree that cannot be walked", get: true, tree: true, failing: "Walk", want: "getting member/img.oci: boom"},
 		{
 			name: "getting a tree whose file cannot be read", get: true, tree: true, failing: "ReadFile",
@@ -200,6 +208,35 @@ func TestAGetWhoseCopyLandsWithDifferentBytesIsRefused(t *testing.T) {
 	}).Once()
 
 	_, err = artifactDir(t, corrupting).Get(citypes.ArtifactGetInput{
+		Revision: "rev1", Root: root, Artifacts: kept.Artifacts,
+	})
+	require.ErrorIs(t, err, artifactdircontroller.ErrArtifactSum)
+	require.EqualError(t, err, "getting member/bin/tool: an artifact came back with different bytes")
+}
+
+func TestAGetWhoseFileSystemAnswersADifferentDigestForTheCopyIsRefused(t *testing.T) {
+	t.Parallel()
+
+	root, file, _ := aRootHoldingAFileAndAnImageLayout(t)
+
+	kept, err := artifactDir(t, fsadapter.New()).Put(citypes.ArtifactPutInput{
+		Revision: "rev1", Root: root, Artifacts: []forge.Artifact{file},
+	})
+	require.NoError(t, err)
+
+	restored := filepath.Join(root, "member", "bin", "tool")
+	disk := fsadapter.New()
+	disagreeing := theDiskFailingAt(t, "")
+	disagreeing.EXPECT().Digest(mock.Anything).Unset()
+	disagreeing.EXPECT().Digest(mock.Anything).RunAndReturn(func(path string) (string, int64, error) {
+		if path == restored {
+			return "a digest the kept copy never had", 5, nil
+		}
+
+		return disk.Digest(path)
+	}).Twice()
+
+	_, err = artifactDir(t, disagreeing).Get(citypes.ArtifactGetInput{
 		Revision: "rev1", Root: root, Artifacts: kept.Artifacts,
 	})
 	require.ErrorIs(t, err, artifactdircontroller.ErrArtifactSum)

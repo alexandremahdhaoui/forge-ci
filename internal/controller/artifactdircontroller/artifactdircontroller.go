@@ -156,12 +156,12 @@ func restoreFile(fs fsadapter.FS, src, dst string) error {
 		return err
 	}
 
-	want, _, err := fsadapter.Digest(src)
+	want, _, err := fs.Digest(src)
 	if err != nil {
 		return err
 	}
 
-	got, _, err := fsadapter.Digest(dst)
+	got, _, err := fs.Digest(dst)
 	if err != nil {
 		return err
 	}

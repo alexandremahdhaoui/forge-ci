@@ -20,6 +20,7 @@ type FS interface {
 	List(dir string) ([]string, error)
 	Walk(dir string) ([]string, error)
 	Remove(path string) error
+	Digest(path string) (string, int64, error)
 }
 
 type OS struct{}
@@ -166,6 +167,10 @@ func (OS) Remove(path string) error {
 	}
 
 	return nil
+}
+
+func (OS) Digest(path string) (string, int64, error) {
+	return Digest(path)
 }
 
 func Digest(path string) (string, int64, error) {
