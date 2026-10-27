@@ -243,9 +243,12 @@ func (c *Controller) storedBundle(
 }
 
 func restoreCommand(recoveryDirEnv string) string {
-	return "kubectl --namespace " + citypes.TalosBundleNamespace +
+	recoveryDir := "\"$" + recoveryDirEnv + "/"
+
+	return "talosctl --talosconfig " + recoveryDir + citypes.TalosRecoveryTalosconfigFile + "\"" +
+		" kubeconfig --merge=false - | kubectl --kubeconfig /dev/stdin --namespace " + citypes.TalosBundleNamespace +
 		" create secret generic " + citypes.TalosBundleSecret +
-		" --from-file=" + citypes.TalosBundleKey + "=\"$" + recoveryDirEnv + "/" + citypes.TalosRecoveryBundleFile + "\""
+		" --from-file=" + citypes.TalosBundleKey + "=" + recoveryDir + citypes.TalosRecoveryBundleFile + "\""
 }
 
 func hostOf(endpoint string) string {

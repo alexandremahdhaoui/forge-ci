@@ -296,7 +296,9 @@ func TestAClusterHoldingNoBundleSecretIsRefusedPrintingTheOneCommandThatWritesIt
 	require.Error(t, err)
 	assert.Equal(t,
 		"reading the secret bundle of cluster t0: the cluster holds no secret kube-system/talos-secret-bundle. "+
-			"write it once from the recovery directory: kubectl --namespace kube-system create secret generic "+
+			"write it once from the recovery directory: "+
+			"talosctl --talosconfig \"$"+theRecoveryVariable+"/talosconfig\" kubeconfig --merge=false - | "+
+			"kubectl --kubeconfig /dev/stdin --namespace kube-system create secret generic "+
 			"talos-secret-bundle --from-file=bundle.yaml=\"$"+theRecoveryVariable+"/secrets.yaml\"",
 		err.Error())
 	renderer.AssertNotCalled(t, "Mint")
