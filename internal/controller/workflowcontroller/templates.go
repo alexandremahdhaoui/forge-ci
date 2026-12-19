@@ -3,6 +3,7 @@ package workflowcontroller
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,10 +64,6 @@ func render(spec Spec, w WorkflowSpec) (string, error) {
 	}
 }
 
-// renderCommand is the shape shared by every workflow that builds the
-// workspace and runs a command in the repo checkout: the on-block, the
-// setup-go step, the workspace checkout, the toolchain install, the
-// command, and optionally the push of what the command wrote.
 func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 	var b strings.Builder
 
@@ -86,22 +83,10 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 		b.WriteString("  issues: write\n")
 	}
 
-	// A registry write needs its own permission. Nothing else grants it, and
-	// without it the push fails at the last step of a run that already built
-	// everything.
 	if w.Packages {
 		b.WriteString("  packages: write\n")
 	}
 
-	// One run of this workflow at a time, queued rather than cancelled: an
-	// apply that is already writing state must finish, and the next one then
-	// sees what it wrote and converges. This is the engine's own guarantee,
-	// not a knob - one push wave dispatches once per member, so a workflow
-	// without it races itself on the state repo, and forgetting to declare
-	// it was exactly how forge-self's duplicate runs went red. The group is
-	// the platform's own name for this workflow; nothing is hand-typed.
-	// Cancelling mid-write is how a state repo ends up with a revision
-	// recorded and no run beside it, so a superseded start waits instead.
 	fmt.Fprintf(&b, "\nconcurrency:\n  group: %s\n  cancel-in-progress: %t\n",
 		spec.Concurrency.Group, spec.Concurrency.CancelInProgress)
 
@@ -112,6 +97,15 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 		}
 
 		writePhasedJobs(&b, spec, w, jobs)
+
+		ids := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			ids = append(ids, j.id)
+		}
+
+		if err := writeReportJob(&b, spec, w, ids); err != nil {
+			return "", err
+		}
 
 		return b.String(), nil
 	}
@@ -124,43 +118,10 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 		stepName = "Run the command"
 	}
 
-	fmt.Fprintf(&b, "\n      - name: %s\n", stepName)
-
-	// The token. NOTHING else puts one into the environment the command runs
-	// in: engines inherit forge-ci's environment and nothing else, and the
-	// secrets a bootstrap seals into Actions are sealed on the operator's
-	// laptop and put nothing into a running job. So a release engine that
-	// reaches the API, or pushes to a registry, had no credential at all.
-	//
-	// secrets.GITHUB_TOKEN is injected by Actions. There is no secret to
-	// create, seal or rotate.
-	if len(w.PayloadEnv) > 0 || w.Token || w.Secret != "" {
-		b.WriteString("        env:\n")
-
-		if w.Token {
-			b.WriteString("          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")
-		}
-
-		// The workflow's own secret, by its own name. A run reconciles the
-		// resources it declares before it does anything else, and a sealed
-		// Actions secret is realized by PUTTING it: the API is write-only,
-		// so a put is the only convergence there is, and a put needs the
-		// value. Without this the secret reaches the checkout step and
-		// nothing else, and every apply died on "environment variable
-		// FORGE_CI_GITHUB_TOKEN is empty" - advice written for an operator's
-		// laptop, printed inside a runner where there is no .envrc to fix.
-		if w.Secret != "" {
-			fmt.Fprintf(&b, "          %s: ${{ secrets.%s }}\n", w.Secret, w.Secret)
-		}
-
-		for _, field := range w.PayloadEnv {
-			fmt.Fprintf(&b, "          %s: ${{ github.event.client_payload.%s }}\n",
-				strings.ToUpper(field), field)
-		}
-	}
-
+	fmt.Fprintf(&b, "\n      - name: %s\n        id: phase\n", stepName)
+	writeCommandEnv(&b, w)
 	b.WriteString("        run: |\n")
-	writeIndented(&b, w.Command)
+	writeCapturedCommand(&b, w.Command, outcomeOutput(jobSelfReconcile, jobEvaluate))
 
 	if w.Push {
 		fmt.Fprintf(&b, "\n      - name: Push what the pipeline wrote\n        run: |\n          cd %s\n          git push origin HEAD:%s\n",
@@ -168,7 +129,11 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 	}
 
 	writeContentCachesSave(&b, spec)
-	writeFailureReport(&b, spec, w)
+	b.WriteString("    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n")
+
+	if err := writeReportJob(&b, spec, w, []string{job}); err != nil {
+		return "", err
+	}
 
 	return b.String(), nil
 }
@@ -465,17 +430,6 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// writePhasedJobs renders one apply as jobs. Each of the two fixed jobs
-// answers one word on its last line, captured as its output. The self
-// reconcile answers superseded or converged: a whole apply that superseded
-// itself stops in-process, and the evaluate job is what makes the phased
-// run stop the same way - it runs only when the reconcile converged, so the
-// run the settle's push fired is the one that carries the work. Without
-// that gate the evaluate job ran on the superseded state, released, and
-// the superseding run released again (forty-one times on one pipeline).
-// The evaluate job answers skip or proceed; every job after it runs only on
-// proceed, so a run with nothing to release shows them skipped rather than
-// green, and a skipped evaluate has no outputs, so they skip then too.
 func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) {
 	b.WriteString("\njobs:\n")
 
@@ -517,26 +471,10 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		writePrelude(b, spec, w.Secret)
 
 		if j.download {
-			// Every name this run has written so far, merged. A job early in
-			// the run matches none of them and the step is a no-op; one after
-			// a build gets what the build made. Nothing here knows which jobs
-			// wrote which files, and it does not need to: the record says
-			// where each artifact belongs and get puts it there.
-			//
-			// Each name holds one tarball, and unpacking is what restores
-			// the modes. The platform's own artifact format is a zip, which
-			// does not carry a unix mode, so a binary uploaded as loose
-			// files comes back unexecutable however carefully it was
-			// written. tar carries the bits, so a carried binary is still a
-			// binary a later stage can run.
 			if len(j.uses) == 0 {
 				fmt.Fprintf(b, "\n      - name: Bring back what the jobs before this one built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-*\n          merge-multiple: true\n          path: %s\n", spec.Actions.DownloadArtifact, carriedDir)
 			}
 
-			// A substage that declared what it reads brings back exactly
-			// that, by the name the job kept it under. Still a pattern, so
-			// a job that built nothing and kept nothing is a no-op here
-			// rather than a missing artifact.
 			for _, used := range j.uses {
 				fmt.Fprintf(b, "\n      - name: Bring back what %s built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-%s\n          merge-multiple: true\n          path: %s\n", used, spec.Actions.DownloadArtifact, used, carriedDir)
 			}
@@ -545,8 +483,6 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		if j.upload {
-			// Everything already on disk is somebody else's. Written after
-			// the unpack and before the run, so the line it draws is exact.
 			fmt.Fprintf(b, "\n      - name: Mark what was here before this job ran\n        run: |\n          mkdir -p %s\n          touch %s\n", artifactDir, packMark)
 		}
 
@@ -561,52 +497,17 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 
 		switch {
 		case j.id == jobEvaluate:
-			// Two lines of the report are contracts. The last is the
-			// word, captured rather than parsed from the middle because a
-			// report can say anything before it. The first is the revision
-			// this run proves, which every job after this one is told, so
-			// that a job whose own checkout has moved on - a stage of this
-			// run publishes into one of the pipeline's own repos - still
-			// answers for the commits the run started with.
-			writeIndented(b, "out=$("+command+")\n"+
-				"printf '%s\\n' \"$out\"\n"+
-				"echo \"outcome=$(printf '%s\\n' \"$out\" | sed -n 's/^"+j.capture+": //p' | tail -n 1)\" >> \"$GITHUB_OUTPUT\"\n"+
-				"echo \"revision=$(printf '%s\\n' \"$out\" | sed -n 's/^revision //p' | head -n 1)\" >> \"$GITHUB_OUTPUT\"")
+			writeCapturedCommand(b, command, outcomeOutput(j.capture),
+				"echo \"revision=$(sed -n 's/^revision //p' "+phaseOut+" | head -n 1)\" >> \"$GITHUB_OUTPUT\"")
 		case j.capture != "":
-			// One line is the contract: the last `<phase>: <word>`.
-			writeIndented(b, "out=$("+command+")\n"+
-				"printf '%s\\n' \"$out\"\n"+
-				"echo \"outcome=$(printf '%s\\n' \"$out\" | sed -n 's/^"+j.capture+": //p' | tail -n 1)\" >> \"$GITHUB_OUTPUT\"")
+			writeCapturedCommand(b, command, outcomeOutput(j.capture))
 		default:
 			writeIndented(b, command)
 		}
 
 		if j.upload {
-			// One tarball per job, holding what THIS job made and nothing
-			// else. The mark is what draws that line: a carried file keeps
-			// the modification time it was built with, because tar restores
-			// it, so anything newer than the mark was written here.
-			//
-			// Packing the whole directory instead is the trap. Every job
-			// unpacks what every job before it kept, so a job that repacked
-			// the lot published its inheritance again under its own name,
-			// and the job after that inherited every copy. The traffic grows
-			// with the square of the jobs, and on a run of thirteen the
-			// packing and shipping came to more than the work.
-			//
-			// It is a tarball rather than loose files because the platform's
-			// artifact format is a zip, and a zip does not carry a unix
-			// mode: a binary uploaded loose comes back unexecutable and the
-			// stage that has to run it dies on "permission denied".
-			// Whether it is gzipped is the spec's carry.compression:
-			// binaries compress and the upload is billed by the byte, while an
-			// image layout is blobs that are already gzip and spends a minute
-			// compressing nothing.
 			fmt.Fprintf(b, "\n      - name: Pack what this job built\n        id: pack\n        run: |\n          if [ -d %s ]; then\n            find %s -type f -newer %s -printf '%%P\\n' > %s\n          else\n            : > %s\n          fi\n          if [ -s %s ]; then\n            mkdir -p %s\n            tar -c%sf %s/built-%s%s -C %s -T %s\n            echo packed=true >> \"$GITHUB_OUTPUT\"\n          else\n            echo packed=false >> \"$GITHUB_OUTPUT\"\n          fi\n",
 				artifactDir, artifactDir, packMark, packList, packList, packList, carriedDir, tarZ(spec), carriedDir, j.id, tarExt(spec), artifactDir, packList)
-			// A job that built nothing skips the upload outright. Most jobs
-			// build nothing - a gate, a publish, a lint - and the step costs
-			// the same whether or not it finds a file.
 			fmt.Fprintf(b, "\n      - name: Keep what this job built for the jobs after it\n        if: steps.pack.outputs.packed == 'true'\n        uses: %s\n        with:\n          name: built-${{ github.run_id }}-%s\n          path: %s/built-%s%s\n          retention-days: %d\n", spec.Actions.UploadArtifact, j.id, carriedDir, j.id, tarExt(spec), spec.Carry.Retention)
 		}
 
@@ -616,7 +517,6 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		writeContentCachesSave(b, spec)
-		writeFailureReport(b, spec, w)
 	}
 }
 
@@ -661,6 +561,24 @@ func writeCommandEnv(b *strings.Builder, w WorkflowSpec) {
 	}
 }
 
+const phaseOut = `"$RUNNER_TEMP/phase.out"`
+
+func writeCapturedCommand(b *strings.Builder, command string, outputs ...string) {
+	writeIndented(b, "{ set +e; (\nset -e\n"+strings.TrimSpace(command)+"\n); echo \"$?\" > \"$RUNNER_TEMP/phase.status\"; } | tee "+phaseOut+"\n"+
+		strings.Join(outputs, "\n")+"\n"+
+		"exit \"$(cat \"$RUNNER_TEMP/phase.status\")\"")
+}
+
+func outcomeOutput(phases ...string) string {
+	var sed strings.Builder
+
+	for _, phase := range phases {
+		fmt.Fprintf(&sed, " -e 's/^%s: //p'", phase)
+	}
+
+	return "echo \"outcome=$(sed -n" + sed.String() + " " + phaseOut + " | tail -n 1)\" >> \"$GITHUB_OUTPUT\""
+}
+
 // quoteList renders a YAML flow list of quoted strings, so a glob like
 // "*.md" survives the parser.
 func quoteList(items []string) string {
@@ -672,58 +590,94 @@ func quoteList(items []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-// writeFailureReport renders the step that opens an issue when the run
-// fails. It uses the token every job already has, so a workflow needs no new
-// secret to be able to speak.
-//
-// The step is a step and not an engine because it is the only thing that can
-// see a job which died before forge-ci was alive: a missing binary, a
-// checkout that failed, a container without git. Whether it exists at all is
-// declared, in reportFailure, rather than inferred from the on-block.
-//
-// curl, and not a CLI. This runs in whatever image the job named, and the
-// toolchain image carries no gh; curl is the one client every runner and
-// every image has, and it is what the fan-out and the notify workflow
-// already use.
-//
-// It dedupes on the exact title, so a job that fails daily leaves one issue
-// open rather than thirty. A closed one does not suppress a new issue,
-// because a failure that comes back after a green run is news again.
-func writeFailureReport(b *strings.Builder, spec Spec, w WorkflowSpec) {
+const jobReport = "report"
+
+func writeReportJob(b *strings.Builder, spec Spec, w WorkflowSpec, needs []string) error {
 	if !w.ReportFailure {
-		return
+		return nil
+	}
+
+	if slices.Contains(needs, jobReport) {
+		return fmt.Errorf("workflow %q: a job takes the name %q, and the report job of a workflow that reports failure holds that name",
+			w.Name, jobReport)
 	}
 
 	title := strings.ReplaceAll(spec.FailureReport.Title, "{{.Workflow}}", w.Name)
 
-	// Listing open issues rather than asking the search API: the search
-	// index is asynchronous, so two runs seconds apart can both find nothing
-	// and both file. A list is consistent immediately.
-	//
-	// The grep tolerates either spacing GitHub emits after the key, and
-	// TITLE goes through the environment rather than into the URL so a title
-	// with a space cannot split the request.
 	fmt.Fprintf(b, `
-      - name: Say that the run failed
-        if: failure()
+  %s:
+    name: Report the result of this run
+    needs: [%s]
+    if: always()
+    runs-on: %s
+    steps:
+      - name: Report the result of this run
         env:
           TOKEN: ${{ github.token }}
           TITLE: "%s"
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          OUTCOMES: %s
         run: |
-          open=$(curl -fsS \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100")
-          if printf '%%s' "$open" | grep -q "\"title\": *\"$TITLE\""; then
-            echo "an issue is already open for this; not filing another"
+          verdict=green
+          for outcome in $OUTCOMES; do
+            case "$outcome" in
+              superseded|skip) verdict=none ;;
+            esac
+          done
+          for result in $RESULTS; do
+            case "$result" in
+              success) ;;
+              failure) verdict=failed; break ;;
+              *) verdict=none ;;
+            esac
+          done
+          if [ "$verdict" = none ]; then
+            echo "no job failed and the run did not finish green, so it reports nothing: results $RESULTS, outcomes $OUTCOMES"
             exit 0
           fi
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues" \
-            -d "{\"title\":\"$TITLE\",\"body\":\"%s\"}"
-`, title, spec.FailureReport.Body)
+          github() {
+            curl -fsS \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$@"
+          }
+          issues="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          open=$(github "$issues?state=open&per_page=100")
+          number=$(printf '%%s\n' "$open" \
+            | { grep -oE '"(number|title)": *("[^"]*"|[0-9]+)' || true; } \
+            | awk -v title="$TITLE" '
+                /^"number"/ { sub(/^"number": */, ""); last = $0; next }
+                { sub(/^"title": *"/, ""); sub(/"$/, "") }
+                $0 == title && found == "" { found = last }
+                END { print found }')
+          if [ "$verdict" = failed ] && [ -z "$number" ]; then
+            github -X POST "$issues" -d "{\"title\":\"$TITLE\",\"body\":\"%s\"}"
+            exit 0
+          fi
+          if [ "$verdict" = failed ]; then
+            github -X POST "$issues/$number/comments" -d "{\"body\":\"$run failed.\"}"
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            echo "every job succeeded and no issue is open, so there is nothing to close"
+            exit 0
+          fi
+          github -X POST "$issues/$number/comments" -d "{\"body\":\"$run succeeded in every job, so this run closes the issue.\"}"
+          github -X PATCH "$issues/$number" -d '{"state":"closed","state_reason":"completed"}'
+`, jobReport, strings.Join(needs, ", "), spec.RunsOn, title, neededOutcomes(needs), spec.FailureReport.Body)
+
+	return nil
+}
+
+func neededOutcomes(needs []string) string {
+	outcomes := make([]string, 0, len(needs))
+
+	for _, need := range needs {
+		outcomes = append(outcomes, "${{ needs."+need+".outputs.outcome }}")
+	}
+
+	return strings.Join(outcomes, " ")
 }
 
 // renderFanOut tells every consumer about a new tag through a

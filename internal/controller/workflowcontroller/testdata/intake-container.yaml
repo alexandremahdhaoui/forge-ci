@@ -45,12 +45,18 @@ jobs:
           go run github.com/alexandremahdhaoui/forge-factory/cmd/forge-factory@7d34e3e bootstrap git@github.com:alexandremahdhaoui/golden-factory.git .
 
       - name: Run the register pipeline
+        id: phase
         env:
           FORGE_CI_GITHUB_TOKEN: ${{ secrets.FORGE_CI_GITHUB_TOKEN }}
         run: |
+          { set +e; (
+          set -e
           cd golden-register
           touch .envrc
           forge-ci apply --config forge-ci.yaml --root ..
+          ); echo "$?" > "$RUNNER_TEMP/phase.status"; } | tee "$RUNNER_TEMP/phase.out"
+          echo "outcome=$(sed -n -e 's/^self-reconcile: //p' -e 's/^evaluate: //p' "$RUNNER_TEMP/phase.out" | tail -n 1)" >> "$GITHUB_OUTPUT"
+          exit "$(cat "$RUNNER_TEMP/phase.status")"
 
       - name: Push what the pipeline wrote
         run: |
@@ -70,23 +76,66 @@ jobs:
         with:
           path: ~/.cache/forge
           key: tool-store-${{ runner.os }}-${{ steps.tool-store-key.outputs.key }}
+    outputs:
+      outcome: ${{ steps.phase.outputs.outcome }}
 
-      - name: Say that the run failed
-        if: failure()
+  report:
+    name: Report the result of this run
+    needs: [apply]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the result of this run
         env:
           TOKEN: ${{ github.token }}
           TITLE: "intake is failing"
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          OUTCOMES: ${{ needs.apply.outputs.outcome }}
         run: |
-          open=$(curl -fsS \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100")
-          if printf '%s' "$open" | grep -q "\"title\": *\"$TITLE\""; then
-            echo "an issue is already open for this; not filing another"
+          verdict=green
+          for outcome in $OUTCOMES; do
+            case "$outcome" in
+              superseded|skip) verdict=none ;;
+            esac
+          done
+          for result in $RESULTS; do
+            case "$result" in
+              success) ;;
+              failure) verdict=failed; break ;;
+              *) verdict=none ;;
+            esac
+          done
+          if [ "$verdict" = none ]; then
+            echo "no job failed and the run did not finish green, so it reports nothing: results $RESULTS, outcomes $OUTCOMES"
             exit 0
           fi
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues" \
-            -d "{\"title\":\"$TITLE\",\"body\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. Nothing else reports this run, so it reports itself. Close this once a run goes green; a failure after that files a new one.\"}"
+          github() {
+            curl -fsS \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$@"
+          }
+          issues="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          open=$(github "$issues?state=open&per_page=100")
+          number=$(printf '%s\n' "$open" \
+            | { grep -oE '"(number|title)": *("[^"]*"|[0-9]+)' || true; } \
+            | awk -v title="$TITLE" '
+                /^"number"/ { sub(/^"number": */, ""); last = $0; next }
+                { sub(/^"title": *"/, ""); sub(/"$/, "") }
+                $0 == title && found == "" { found = last }
+                END { print found }')
+          if [ "$verdict" = failed ] && [ -z "$number" ]; then
+            github -X POST "$issues" -d "{\"title\":\"$TITLE\",\"body\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. Nothing else reports this run, so it reports itself. Each later failed run adds a comment here. The next run where every job succeeds closes this issue.\"}"
+            exit 0
+          fi
+          if [ "$verdict" = failed ]; then
+            github -X POST "$issues/$number/comments" -d "{\"body\":\"$run failed.\"}"
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            echo "every job succeeded and no issue is open, so there is nothing to close"
+            exit 0
+          fi
+          github -X POST "$issues/$number/comments" -d "{\"body\":\"$run succeeded in every job, so this run closes the issue.\"}"
+          github -X PATCH "$issues/$number" -d '{"state":"closed","state_reason":"completed"}'

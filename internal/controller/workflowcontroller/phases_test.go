@@ -52,11 +52,6 @@ func renderCI(t *testing.T, spec workflowcontroller.Spec) string {
 	return ""
 }
 
-// One apply rendered as jobs: the two fixed ones and then one per stage, in
-// the pipeline's order. There is no release job - a release is a substage, so
-// the stage that publishes is a stage job like any other. The evaluate job's
-// last line is its output, and every job after it runs only on proceed -
-// GitHub's own skipped state for a revision with nothing to release.
 func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 	t.Parallel()
 
@@ -64,15 +59,11 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 
 	for _, want := range []string{
 		"  self-reconcile:\n    name: Reconcile CI resources\n    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n",
-		// The evaluate job runs only when the reconcile converged. A whole
-		// apply that superseded itself stops in-process; this gate is what
-		// stops the phased run the same way, so the run the settle's push
-		// fired is the one that releases - once, not once per run.
 		"  evaluate:\n    name: Evaluate next steps\n    needs: [self-reconcile]\n    if: needs.self-reconcile.outputs.outcome == 'converged'\n" +
 			"    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n" +
 			"      revision: ${{ steps.phase.outputs.revision }}\n",
-		"--phase self-reconcile)",
-		"sed -n 's/^self-reconcile: //p' | tail -n 1",
+		"--phase self-reconcile\n          ); echo \"$?\" > \"$RUNNER_TEMP/phase.status\"; } | tee \"$RUNNER_TEMP/phase.out\"\n",
+		"sed -n -e 's/^self-reconcile: //p' \"$RUNNER_TEMP/phase.out\" | tail -n 1",
 		"  check:\n    name: check\n    needs: [evaluate]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
 		"  build:\n    name: build\n    needs: [evaluate, check]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
 		"  publish:\n    name: publish\n    needs: [evaluate, build]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
@@ -80,19 +71,16 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 		"- name: Evaluate next steps\n",
 		"- name: Run stage check\n",
 		"- name: Run stage publish\n",
-		"out=$(forge-ci apply --config forge-ci.yaml --root . --phase self-reconcile)",
-		"--phase evaluate)",
-		"sed -n 's/^evaluate: //p' | tail -n 1",
+		"{ set +e; (\n          set -e\n          forge-ci apply --config forge-ci.yaml --root . --phase self-reconcile\n",
+		"--phase evaluate\n          ); echo",
+		"sed -n -e 's/^evaluate: //p' \"$RUNNER_TEMP/phase.out\" | tail -n 1",
+		"echo \"revision=$(sed -n 's/^revision //p' \"$RUNNER_TEMP/phase.out\" | head -n 1)\" >> \"$GITHUB_OUTPUT\"\n          exit \"$(cat \"$RUNNER_TEMP/phase.status\")\"\n",
 		"forge-ci apply --config forge-ci.yaml --root . --phase stages --stage check --revision ${{ needs.evaluate.outputs.revision }}\n",
 		"forge-ci apply --config forge-ci.yaml --root . --phase stages --stage publish --revision ${{ needs.evaluate.outputs.revision }}\n",
 		"name: built-${{ github.run_id }}-check\n",
 		"name: built-${{ github.run_id }}-publish\n",
 		"pattern: built-${{ github.run_id }}-*\n          merge-multiple: true\n",
-		// The transport is a tarball per job: a zip carries no unix mode,
-		// so a binary a later stage has to RUN would arrive unexecutable.
 		"path: .forge-ci/carried\n",
-		// Only what THIS job wrote goes in the tarball: anything older than
-		// the mark came out of a tarball a job before it kept.
 		"find .forge-ci/artifacts -type f -newer .forge-ci/pack-mark -printf '%P\\n' > .forge-ci/pack-list",
 		"tar -czf .forge-ci/carried/built-build.tar.gz -C .forge-ci/artifacts -T .forge-ci/pack-list",
 		"if: steps.pack.outputs.packed == 'true'\n        uses: actions/upload-artifact@v7",
@@ -105,15 +93,9 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 	assert.NotContains(t, ci, "--substage")
 	assert.NotContains(t, ci, "--promote")
 
-	// Every job stands the workspace up inside the container: five
-	// checkouts, five images, no toolchain install.
 	assert.Equal(t, 5, strings.Count(ci, "image: ghcr.io/o/toolchain:v1"))
 	assert.Equal(t, 5, strings.Count(ci, "forge clone git@github.com:o/r.git ."))
 	assert.Equal(t, 3, strings.Count(ci, "uses: actions/upload-artifact@v7"))
-	// Every stage job after the first downloads: a stage reads what the
-	// stage before it built, and the stage that publishes reads all of it.
-	// The first stage has nothing in front of it, so it skips a step that
-	// could only ever match nothing.
 	assert.Equal(t, 2, strings.Count(ci, "uses: actions/download-artifact@v8"))
 	first := ci[strings.Index(ci, "  check:\n"):strings.Index(ci, "  build:\n")]
 	assert.NotContains(t, first, "download-artifact")

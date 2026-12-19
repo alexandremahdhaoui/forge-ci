@@ -111,8 +111,8 @@ const (
 	defaultCarryRetention   = 7
 	defaultFailureTitle     = "{{.Workflow}} is failing"
 	defaultFailureBody      = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. " +
-		"Nothing else reports this run, so it reports itself. Close this once a run goes green; " +
-		"a failure after that files a new one."
+		"Nothing else reports this run, so it reports itself. Each later failed run adds a comment here. " +
+		"The next run where every job succeeds closes this issue."
 	defaultActionCache    = "actions/cache@v6"
 	defaultActionDownload = "actions/download-artifact@v8"
 	defaultActionUpload   = "actions/upload-artifact@v7"
