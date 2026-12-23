@@ -59,7 +59,6 @@ stages:
     substages:
       - name: default
         engine: here
-        manager: local
         targets: [build-all]
 ```
 

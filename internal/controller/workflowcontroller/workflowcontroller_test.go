@@ -727,7 +727,7 @@ func TestTheRenderedCheckoutStandsUpAWorkspace(t *testing.T) {
 
 	require.NotEmpty(t, intake)
 
-	block := checkoutBlock(t, intake)
+	block := runBlock(t, intake, "Check out the workspace around this repo")
 	require.NotEmpty(t, block, "the rendered intake must carry a checkout step")
 
 	block = expressions.ReplaceAllString(block, "expanded")
@@ -745,22 +745,29 @@ func TestTheRenderedCheckoutStandsUpAWorkspace(t *testing.T) {
 	}
 }
 
-func checkoutBlock(t *testing.T, workflow string) string {
+func runBlock(t *testing.T, workflow, step string) string {
 	t.Helper()
 
 	const (
-		head   = "      - name: Check out the workspace around this repo\n        run: |\n"
+		run    = "        run: |\n"
 		indent = "          "
 	)
 
-	start := strings.Index(workflow, head)
+	start := strings.Index(workflow, "      - name: "+step+"\n")
 	if start < 0 {
+		return ""
+	}
+
+	rest := workflow[start:]
+
+	at := strings.Index(rest, run)
+	if at < 0 {
 		return ""
 	}
 
 	var b strings.Builder
 
-	for _, line := range strings.Split(workflow[start+len(head):], "\n") {
+	for _, line := range strings.Split(rest[at+len(run):], "\n") {
 		if line != "" && !strings.HasPrefix(line, indent) {
 			break
 		}
@@ -785,23 +792,23 @@ func TestOnlyAScheduledWorkflowRaisesItsOwnAlarm(t *testing.T) {
 	}
 
 	scheduled := byName["intake"]
-	assert.Contains(t, scheduled, "- name: Say that the run failed")
-	assert.Contains(t, scheduled, "if: failure()")
+	assert.Contains(t, scheduled, "\n  report:\n    name: Report the result of this run\n    needs: [apply]\n    if: always()\n")
+	assert.NotContains(t, scheduled, "if: failure()")
 	assert.Contains(t, scheduled, "issues: write",
 		"a workflow that files an issue needs the permission to file one")
 	assert.NotContains(t, scheduled, "gh issue",
 		"the toolchain image carries no gh, so the step that reports a failure must not need one")
-	assert.Contains(t, scheduled, `grep -q "\"title\": *\"$TITLE\""`,
+	assert.Contains(t, scheduled, `{ grep -oE '"(number|title)": *("[^"]*"|[0-9]+)' || true; }`,
 		"a job that fails daily must leave one issue open, not thirty")
 	assert.Contains(t, scheduled, "TOKEN: ${{ github.token }}",
 		"reporting a failure must not need a secret somebody has to remember to seal")
 
 	dispatched := byName["request"]
-	assert.Contains(t, dispatched, "- name: Say that the run failed",
+	assert.Contains(t, dispatched, "\n  report:\n    name: Report the result of this run\n    needs: [file]\n",
 		"a run somebody triggered from another repo has no audience here")
 	assert.Contains(t, dispatched, "issues: write")
 
-	assert.NotContains(t, byName["propagate"], "Say that the run failed",
+	assert.NotContains(t, byName["propagate"], "Report the result of this run",
 		"a tag push here is watched by whoever pushed the tag")
 }
 

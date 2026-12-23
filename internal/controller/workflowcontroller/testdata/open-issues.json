@@ -1,0 +1,44 @@
+[
+  {
+    "url": "https://api.github.com/repos/o/r/issues/9",
+    "repository_url": "https://api.github.com/repos/o/r",
+    "html_url": "https://github.com/o/r/issues/9",
+    "id": 9000000009,
+    "node_id": "I_kwDOexample9",
+    "number": 9,
+    "title": "pipeline is failing",
+    "user": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "type": "Bot"
+    },
+    "labels": [],
+    "state": "open",
+    "milestone": {
+      "number": 2,
+      "title": "next",
+      "state": "open"
+    },
+    "comments": 0,
+    "body": "a body that quotes \"title\": \"ci is failing\" and must not count"
+  },
+  {
+    "url": "https://api.github.com/repos/o/r/issues/12",
+    "repository_url": "https://api.github.com/repos/o/r",
+    "html_url": "https://github.com/o/r/issues/12",
+    "id": 9000000012,
+    "node_id": "I_kwDOexample12",
+    "number": 12,
+    "title": "ci is failing",
+    "user": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "type": "Bot"
+    },
+    "labels": [],
+    "state": "open",
+    "milestone": null,
+    "comments": 3,
+    "body": "a run failed"
+  }
+]
