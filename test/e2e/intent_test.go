@@ -25,13 +25,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// releasingRepo stands up one member with a bare origin and a pipeline that
-// releases it, bootstrapped and applied once, so a test starts from a
-// released v0.1.0 and asks what the next apply does.
 func releasingRepo(t *testing.T, fake *releaseFake, versioning string) (root, repo, origin string) {
 	t.Helper()
 
-	root = t.TempDir()
+	root = allowedRoot(t)
 	repo = filepath.Join(root, "demo-repo")
 	statePath := filepath.Join(root, "state")
 
@@ -65,16 +62,6 @@ func releasingRepo(t *testing.T, fake *releaseFake, versioning string) (root, re
 	return root, repo, origin
 }
 
-// The rerun that killed golden run 19: a checkout WITH tags, so the tag
-// line answers v0.1.0 and a derivation would say v0.1.1. The release record
-// answers first, so the rerun keeps v0.1.0.
-//
-// It PROCEEDS under that version rather than skipping, and converges: the
-// remote still carries exactly one tag, there is still one release, and
-// nothing was drafted. Skipping here used to make a partial release
-// permanent - a pipeline that published its tags and then failed its image
-// push could never finish, because every later run read the record and
-// stopped. Converging is what lets the second run complete the first.
 func TestARerunOfAReleasedRevisionReusesItsVersionAndConverges(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, "")
@@ -93,9 +80,6 @@ func TestARerunOfAReleasedRevisionReusesItsVersionAndConverges(t *testing.T) {
 	require.Empty(t, fake.drafts, "the existing release was adopted, not drafted again")
 }
 
-// A commit the vocabulary ignores is a new revision with nothing to
-// release. The run ends at the evaluation, before any build, and the next fix
-// releases the patch.
 func TestADocsOnlyCommitSkipsBeforeAnyBuildAndTheNextFixReleases(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, `versioning:
@@ -122,8 +106,6 @@ func TestADocsOnlyCommitSkipsBeforeAnyBuildAndTheNextFixReleases(t *testing.T) {
 	require.ElementsMatch(t, []string{"v0.1.0", "v0.1.1"}, strings.Fields(mustRun(t, origin, "git", "tag")))
 }
 
-// unmatched: error fails the run before anything builds, naming the
-// subject, and nothing is tagged.
 func TestAnUnclaimedSubjectFailsFast(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, `versioning:
@@ -144,8 +126,6 @@ func TestAnUnclaimedSubjectFailsFast(t *testing.T) {
 	require.NotContains(t, out, "stage build")
 	require.Equal(t, []string{"v0.1.0"}, strings.Fields(mustRun(t, origin, "git", "tag")))
 
-	// The fix is a good commit on top. The old one stays, scores patch, and
-	// the run releases.
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("three"), 0o600))
 	mustRun(t, repo, "git", "commit", "-am", "docs: say it properly")
 
@@ -154,8 +134,6 @@ func TestAnUnclaimedSubjectFailsFast(t *testing.T) {
 	require.Equal(t, "v0.1.1", fake.releases["owner/demo-repo"])
 }
 
-// The phases, one process each, reach the same release the whole apply
-// reaches, and the evaluate phase prints the word a rendered workflow reads.
 func TestThePhasesReachTheSameReleaseAsOneApply(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, "")
@@ -163,8 +141,6 @@ func TestThePhasesReachTheSameReleaseAsOneApply(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("two"), 0o600))
 	mustRun(t, repo, "git", "commit", "-am", "fix: the door")
 
-	// The reconcile phase answers its own word last, the one a rendered
-	// workflow reads before it lets the evaluate job run.
 	out := mustRun(t, root, "forge-ci", "apply", "--config", "forge-ci.yaml", "--root", ".", "--phase", "self-reconcile")
 	require.True(t, strings.HasSuffix(strings.TrimSpace(out), "self-reconcile: converged"), out)
 
@@ -177,10 +153,6 @@ func TestThePhasesReachTheSameReleaseAsOneApply(t *testing.T) {
 	require.Contains(t, out, "stage build")
 	require.Equal(t, "v0.1.0", fake.releases["owner/demo-repo"], "the build stage releases nothing")
 
-	// The stage that publishes reads the recorded file back through the
-	// engine that kept it, so the build output can go the way a runner's
-	// disk goes. Only the recorded artifact: a spec.assets glob names files
-	// no record carries, and those still live where the release runs.
 	removeBuilt(t, repo)
 
 	mustRun(t, root, "forge-ci", "apply", "--config", "forge-ci.yaml", "--root", ".",
@@ -190,10 +162,6 @@ func TestThePhasesReachTheSameReleaseAsOneApply(t *testing.T) {
 	require.Contains(t, string(fake.assets["demo-tool_linux_amd64"]), "demo-tool works")
 }
 
-// The stages phase cut as a compute engine renders it with one job per
-// substage: the substage runs alone, the next stage's job reads its record
-// to learn the stage advanced, and the stage that publishes reads the file
-// the substage job kept. Run out of order, a job refuses by name.
 func TestTheStageJobsReachTheSameReleaseAsOneApply(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, "")
@@ -229,13 +197,6 @@ func TestTheStageJobsReachTheSameReleaseAsOneApply(t *testing.T) {
 	require.Contains(t, string(fake.assets["demo-tool_linux_amd64"]), "demo-tool works")
 }
 
-// Run 27's shape, with real git repos and real processes.
-//
-// A stage publishes into one of the pipeline's own repos, so the commit it
-// writes moves that repo's HEAD and every later phase, cloning fresh, would
-// derive a revision this run never wrote a record under. Handed the revision
-// the evaluate phase reported, the later phases answer for the run instead of
-// for the checkout, and the release lands.
 func TestAPhaseCarriesOnAfterAStageMovedAPipelineRepo(t *testing.T) {
 	fake := newReleaseFake(t)
 	root, repo, origin := releasingRepo(t, fake, "")
@@ -258,8 +219,6 @@ func TestAPhaseCarriesOnAfterAStageMovedAPipelineRepo(t *testing.T) {
 	out, err = apply("--phase", "stages", "--stage", "build")
 	require.NoError(t, err, out)
 
-	// The stage did its job: a commit lands in a repo the revision hashes.
-	// From here a phase measuring its own checkout answers for another run.
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "published.txt"), []byte("catalog"), 0o600))
 	mustRun(t, repo, "git", "add", "published.txt")
 	mustRun(t, repo, "git", "commit", "-m", "forge-ci: publish")
@@ -274,8 +233,6 @@ func TestAPhaseCarriesOnAfterAStageMovedAPipelineRepo(t *testing.T) {
 	require.ElementsMatch(t, []string{"v0.1.0", "v0.1.1"}, strings.Fields(mustRun(t, origin, "git", "tag")))
 }
 
-// revisionFrom reads the revision off the first line of a report, the same
-// line a rendered workflow captures as the evaluate job's output.
 func revisionFrom(t *testing.T, report string) string {
 	t.Helper()
 
@@ -290,9 +247,6 @@ func revisionFrom(t *testing.T, report string) string {
 	return ""
 }
 
-// removeBuilt deletes every recorded build of the demo tool, the host's and
-// the cross one, so what the release reads must have come back through the
-// engine that kept it.
 func removeBuilt(t *testing.T, repo string) {
 	t.Helper()
 

@@ -211,7 +211,7 @@ stages:
 func TestAGreenBuildReleasesTheAggregatedDistribution(t *testing.T) {
 	fake := newReleaseFake(t)
 
-	root := t.TempDir()
+	root := allowedRoot(t)
 	repo := filepath.Join(root, "demo-repo")
 	statePath := filepath.Join(root, "state")
 
@@ -277,7 +277,7 @@ func TestAGreenBuildReleasesTheAggregatedDistribution(t *testing.T) {
 func TestASecondReleaseOfTheSameRevisionConverges(t *testing.T) {
 	fake := newReleaseFake(t)
 
-	root := t.TempDir()
+	root := allowedRoot(t)
 	repo := filepath.Join(root, "demo-repo")
 	statePath := filepath.Join(root, "state")
 
@@ -358,7 +358,7 @@ func TestADirtyTreeNeverReleases(t *testing.T) {
 func TestAPreTaggedLineContinuesRatherThanStartingOver(t *testing.T) {
 	fake := newReleaseFake(t)
 
-	root := t.TempDir()
+	root := allowedRoot(t)
 	repo := filepath.Join(root, "demo-repo")
 	statePath := filepath.Join(root, "state")
 

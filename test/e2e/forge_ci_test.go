@@ -168,10 +168,23 @@ func workspace(t *testing.T, testCommand string) (root, statePath string) {
 	return root, statePath
 }
 
+func allowedRoot(t *testing.T) string {
+	t.Helper()
+
+	root, configHome := t.TempDir(), t.TempDir()
+
+	require.NoError(t, os.Mkdir(filepath.Join(configHome, "forge"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(configHome, "forge", "config.yaml"),
+		[]byte("allow:\n  - "+root+"\n"), 0o600))
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+
+	return root
+}
+
 func bareWorkspace(t *testing.T, testCommand string) (root, statePath string) {
 	t.Helper()
 
-	root = t.TempDir()
+	root = allowedRoot(t)
 	repo := filepath.Join(root, "demo-repo")
 	statePath = filepath.Join(root, "state")
 
