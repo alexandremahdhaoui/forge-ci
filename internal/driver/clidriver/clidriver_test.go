@@ -654,3 +654,32 @@ func TestTheRevisionFlagBelongsToThePhasesAfterTheEvaluation(t *testing.T) {
 	require.NoError(t, clidriver.New(&out, r).Run(context.Background(),
 		[]string{"apply", "--config", write(t, minimal), "--phase", "stages", "--revision", "abc123"}))
 }
+
+type verifier struct {
+	digests string
+	paths   []string
+	err     error
+}
+
+func (v *verifier) Verify(digests string, paths []string) error {
+	v.digests, v.paths = digests, paths
+
+	return v.err
+}
+
+func TestVerifyNeedsNoPipelineAndReportsWhatItVerified(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+
+	checks := &verifier{}
+	require.NoError(t, clidriver.New(&out, nil).WithVerifier(checks).Run(context.Background(), []string{"verify", "--digests", "SHA256SUMS", "a.tar", "records"}))
+	require.Equal(t, "SHA256SUMS", checks.digests)
+	require.Equal(t, []string{"a.tar", "records"}, checks.paths)
+	require.Equal(t, "verified a.tar, records\n", out.String())
+
+	checks.err = errors.New("bad signature")
+	require.ErrorIs(t, clidriver.New(&out, nil).WithVerifier(checks).Run(context.Background(), []string{"verify", "--digests", "SHA256SUMS", "a.tar"}), checks.err)
+	require.ErrorContains(t, clidriver.New(&out, nil).WithVerifier(checks).Run(context.Background(), []string{"verify", "a.tar"}), "usage: forge-ci verify")
+	require.ErrorIs(t, clidriver.New(&out, nil).Run(context.Background(), []string{"verify", "--digests", "SHA256SUMS", "a.tar"}), clidriver.ErrNoVerify)
+}

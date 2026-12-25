@@ -191,9 +191,8 @@ func (s Spec) checkSignatures() error {
 			return fmt.Errorf("workflow %q: signature needs stage and secret", w.Name)
 		case given.Secret == w.Secret:
 			return fmt.Errorf("workflow %q: every job that publishes gets the secret %s, so it cannot be the key of the signature", w.Name, given.Secret)
-		case w.Kind != KindCommand || s.Jobs == JobsWhole:
-			return fmt.Errorf("workflow %q: the signature has its own job, so it needs a command workflow and jobs: %s or jobs: %s",
-				w.Name, JobsPerStage, JobsPerSubstage)
+		case w.Kind != KindCommand || s.Jobs != JobsPerStage:
+			return fmt.Errorf("workflow %q: signature requires kind: %s and jobs: %s", w.Name, KindCommand, JobsPerStage)
 		case !slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == given.Secret }):
 			return fmt.Errorf("workflow %q: signature names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
 		}

@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -110,6 +111,28 @@ func (s signatureRule) isSigned(release githubadapter.Release) bool {
 }
 
 func (r registry) fileOf(name string) string { return filepath.Join(filepath.Dir(r.file), name) }
+
+func (r registry) hasSignatures() bool {
+	return !slices.ContainsFunc(r.known.SignatureFiles(), func(name string) bool {
+		_, err := os.Stat(r.fileOf(name))
+
+		return err != nil
+	})
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+func (r registry) waitForSignature(out citypes.ArtifactOutput, build func(createdAt string) ([]byte, error)) (citypes.ArtifactOutput, error) {
+	index, err := build(now())
+	if err != nil {
+		return out, fmt.Errorf("writing the registry: %w", err)
+	}
+
+	out.Index = string(index)
+	out.Reason = fmt.Sprintf("%s has no signature yet, missing %s", r.file, strings.Join(r.known.SignatureFiles(), " and "))
+
+	return out, r.write(index)
+}
 
 func (r registry) signed(revision string, build func(createdAt string) ([]byte, error)) (map[string][]byte, error) {
 	files := map[string][]byte{}

@@ -334,23 +334,18 @@ type ArtifactPutInput struct {
 	Spec      map[string]any   `json:"spec,omitempty"`
 }
 
-// ArtifactPutOutput is the same records with each location rewritten to a
-// URL the engine can serve again.
 type ArtifactPutOutput struct {
 	Artifacts []forge.Artifact `json:"artifacts"`
 }
 
-// ArtifactGetInput brings artifacts a put handed out back to paths under
-// root.
 type ArtifactGetInput struct {
 	Revision  string           `json:"revision"`
 	Artifacts []forge.Artifact `json:"artifacts"`
 	Root      string           `json:"root"`
+	InPlace   bool             `json:"inPlace,omitempty"`
 	Spec      map[string]any   `json:"spec,omitempty"`
 }
 
-// ArtifactGetOutput is the same records with each location a path under
-// root again, bytes verified.
 type ArtifactGetOutput struct {
 	Artifacts []forge.Artifact `json:"artifacts"`
 }

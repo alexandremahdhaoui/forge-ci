@@ -24,164 +24,206 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytest"
 )
 
-type renderedJob struct {
-	If          string            `json:"if"`
-	Needs       []string          `json:"needs"`
-	Container   any               `json:"container"`
-	Permissions map[string]string `json:"permissions"`
-	Steps       []struct {
-		Name string            `json:"name"`
-		Uses string            `json:"uses"`
-		With map[string]any    `json:"with"`
-		Run  string            `json:"run"`
-		Env  map[string]string `json:"env"`
-	} `json:"steps"`
+type renderedStep struct {
+	Name string            `json:"name"`
+	Uses string            `json:"uses"`
+	With map[string]any    `json:"with"`
+	Run  string            `json:"run"`
+	Env  map[string]string `json:"env"`
 }
 
-func renderedJobs(t *testing.T, jobs, compression, stage string) (map[string]renderedJob, string) {
+type renderedJob struct {
+	Permissions map[string]string `json:"permissions"`
+	Env         map[string]string `json:"env"`
+	Steps       []renderedStep    `json:"steps"`
+}
+
+func (j renderedJob) step(t *testing.T, name string) (int, renderedStep) {
 	t.Helper()
 
-	spec := phasedSpec()
-	spec.Jobs = jobs
-	spec.Carry.Compression = compression
-	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: stage, Secret: "SIGNING_KEY"}
+	for i, step := range j.Steps {
+		if step.Name == name {
+			return i, step
+		}
+	}
 
-	text := renderCI(t, spec)
+	require.Failf(t, "missing step", "%s", name)
+
+	return 0, renderedStep{}
+}
+
+func signedSpec() workflowcontroller.Spec {
+	spec := phasedSpec()
+	spec.Carry.Compression = workflowcontroller.CompressionNone
+	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", Secret: "SIGNING_KEY"}
+
+	return spec
+}
+
+func renderedJobs(t *testing.T, spec workflowcontroller.Spec) map[string]renderedJob {
+	t.Helper()
 
 	var workflow struct {
 		Jobs map[string]renderedJob `json:"jobs"`
 	}
-	require.NoError(t, yaml.Unmarshal([]byte(text), &workflow))
+	require.NoError(t, yaml.Unmarshal([]byte(renderCI(t, spec)), &workflow))
 
-	return workflow.Jobs, text
+	return workflow.Jobs
 }
 
-func TestOnlyTheJobThatSignsNamesTheKeyAndItStartsNoProgramOfARepository(t *testing.T) {
+func TestOnlyTheSigningStepOfTheBuildJobGetsTheKeyAndItRunsOnlyOpenssl(t *testing.T) {
 	t.Parallel()
 
-	for _, jobs := range []string{workflowcontroller.JobsPerStage, workflowcontroller.JobsPerSubstage} {
-		rendered, text := renderedJobs(t, jobs, "", "build")
+	text := renderCI(t, signedSpec())
+	require.Equal(t, 1, strings.Count(text, "secrets.SIGNING_KEY"))
+	require.NotContains(t, text, "\n  sign:\n")
 
-		before, after, _ := strings.Cut(text, "\n  sign:\n")
-		signature, after, _ := strings.Cut(after, "\n  publish")
-		require.NotContains(t, before, "SIGNING_KEY")
-		require.NotContains(t, after, "SIGNING_KEY")
-		require.Equal(t, 1, strings.Count(signature, "secrets."))
+	job := renderedJobs(t, signedSpec())["build"]
+	require.Empty(t, job.Permissions)
+	require.Empty(t, job.Env)
 
-		job := rendered["sign"]
-		require.Nil(t, job.Container)
-		require.Empty(t, job.Permissions)
-		require.Len(t, job.Steps, 3)
-		require.Equal(t, "needs.evaluate.outputs.outcome == 'proceed'", job.If, "a run that skips never touches the key")
-		require.Contains(t, job.Steps[0].Uses, "actions/download-artifact@")
-		require.Equal(t, "built-${{ github.run_id }}-"+job.Needs[1], job.Steps[0].With["pattern"], "no star, so the job takes only the archive of its own stage and run")
-		require.Equal(t, "${{ needs.evaluate.outputs.revision }}", job.Steps[1].Env["REVISION"])
-		require.Contains(t, job.Steps[1].Run, "openssl pkeyutl -sign")
-		require.Contains(t, job.Steps[2].Uses, "actions/upload-artifact@")
+	at, step := job.step(t, "Sign what this job built")
+	require.Equal(t, "${{ secrets.SIGNING_KEY }}", step.Env["SIGNING_KEY"])
+	require.Regexp(t, `^docker://alpine/openssl:[0-9.]+@sha256:[0-9a-f]{64}$`, step.Uses)
+	require.Equal(t, map[string]any{"entrypoint": "/bin/sh", "args": `-c "eval \"$SCRIPT\""`}, step.With)
 
-		for _, program := range []string{"forge", "go ", "git "} {
-			require.NotContains(t, job.Steps[1].Run, program)
-		}
+	for _, variable := range []string{"LD_PRELOAD", "LD_LIBRARY_PATH"} {
+		value, given := step.Env[variable]
+		require.True(t, given, "the build cannot set %s for the signing step", variable)
+		require.Empty(t, value)
+	}
 
-		for id, later := range rendered {
-			if strings.HasPrefix(id, "publish") {
-				require.Contains(t, later.Needs, "sign")
-			}
-		}
+	build, _ := job.step(t, "Run stage build")
+	stop, _ := job.step(t, "Stop all processes of the build")
+	pack, _ := job.step(t, "Pack what this job built")
+	upload, _ := job.step(t, "Keep what this job built for the jobs after it")
+	require.IsIncreasing(t, []int{build, stop, pack, at, upload})
+}
+
+func TestTheBuildRunsWithoutRootRights(t *testing.T) {
+	t.Parallel()
+
+	job := renderedJobs(t, signedSpec())["build"]
+	prepare, _ := job.step(t, "Prepare an unprivileged user for the build")
+	build, step := job.step(t, "Run stage build")
+	require.Less(t, prepare, build)
+
+	for _, name := range []string{"Run stage build", "Pack what this job built"} {
+		_, step = job.step(t, name)
+		require.True(t, strings.HasPrefix(step.Run, "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs "), step.Run)
 	}
 }
 
-func TestASignatureForAStageThatNothingFollowsIsRefused(t *testing.T) {
+func TestALaterJobVerifiesTheSignatureBeforeItUnpacksAFile(t *testing.T) {
 	t.Parallel()
 
-	for _, stage := range []string{"publish", "bild"} {
-		spec := phasedSpec()
-		spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: stage, Secret: "SIGNING_KEY"}
+	job := renderedJobs(t, signedSpec())["publish"]
+	verify, step := job.step(t, "Verify the signature of build")
+	unpack, _ := job.step(t, "Unpack it")
+	publish, _ := job.step(t, "Run stage publish")
+	require.IsIncreasing(t, []int{verify, unpack, publish})
+	require.Equal(t, "forge-ci verify --digests .forge-ci/signed/build/SHA256SUMS .forge-ci/carried/built-build.tar "+
+		".forge-ci/records/${{ needs.evaluate.outputs.revision }}/build", step.Run)
+}
+
+func TestTheSignatureRefusesAPipelineThatPublishesUnsignedFiles(t *testing.T) {
+	t.Parallel()
+
+	for want, change := range map[string]func(spec *workflowcontroller.Spec){
+		`stage "bild" not found`:                                    func(spec *workflowcontroller.Spec) { spec.Workflows[0].Signature.Stage = "bild" },
+		`no stage after "publish" uses the signed files`:            func(spec *workflowcontroller.Spec) { spec.Workflows[0].Signature.Stage = "publish" },
+		"signature requires container":                              func(spec *workflowcontroller.Spec) { spec.Container = workflowcontroller.ContainerSpec{} },
+		`stage "build" signs its files and must not use files from`: func(spec *workflowcontroller.Spec) { spec.Stages[1].Substages[0].Uses = []string{"check/default"} },
+		`stage "publish" publishes unsigned files from check/default, only stage "build" is signed`: func(spec *workflowcontroller.Spec) {
+			spec.Stages[2].Substages[0].Uses = []string{"check/default"}
+		},
+	} {
+		spec := signedSpec()
+		change(&spec)
 
 		_, err := workflowcontroller.RenderAll(spec)
-		require.ErrorContains(t, err, `signature names the stage "`+stage+`", and the pipeline has no such stage in front of another stage`)
+		require.ErrorContains(t, err, want)
 	}
 }
 
-type signer struct {
+type buildJob struct {
 	t         *testing.T
 	directory string
 	script    string
-	extension string
 }
 
-func newSigner(t *testing.T, compression, extension string) signer {
+func finishedBuild(t *testing.T) buildJob {
 	t.Helper()
 
-	jobs, _ := renderedJobs(t, workflowcontroller.JobsPerStage, compression, "build")
+	_, step := renderedJobs(t, signedSpec())["build"].step(t, "Sign what this job built")
+	job := buildJob{t: t, directory: t.TempDir(), script: strings.ReplaceAll(step.Env["SCRIPT"], "${{ needs.evaluate.outputs.revision }}", "abc")}
 
-	return signer{t: t, directory: t.TempDir(), script: jobs["sign"].Steps[1].Run, extension: extension}
+	job.writes(".forge-ci/carried/built-build.tar", "the programs")
+	job.writes(".forge-ci/records/abc/build/programs.json", "{}")
+	job.writes(".forge-ci/artifacts/registry/index.json", `{"revision":"abc"}`)
+
+	return job
 }
 
-func (s signer) carries(registry string) signer { return s.carriesAs("build", registry) }
+func (j buildJob) writes(name, content string) {
+	j.t.Helper()
 
-func (s signer) carriesAs(job, registry string) signer {
-	s.t.Helper()
-
-	source := s.t.TempDir()
-	require.NoError(s.t, os.MkdirAll(filepath.Join(source, "registry"), 0o750))
-	require.NoError(s.t, os.WriteFile(filepath.Join(source, "registry", "index.json"), []byte(registry), 0o600))
-
-	output, err := exec.Command("tar", "-caf", filepath.Join(s.directory, "built-"+job+s.extension), "-C", source, "registry/index.json").CombinedOutput()
-	require.NoError(s.t, err, string(output))
-
-	return s
+	file := filepath.Join(j.directory, name)
+	require.NoError(j.t, os.MkdirAll(filepath.Dir(file), 0o750))
+	require.NoError(j.t, os.WriteFile(file, []byte(content), 0o600))
 }
 
-func (s signer) run(key string) (output, signed string, err error) {
-	s.t.Helper()
+func (j buildJob) signs(key string) (string, error) {
+	j.t.Helper()
 
-	result := filepath.Join(s.t.TempDir(), "output")
+	cmd := exec.Command("/bin/sh", "-c", `eval "$SCRIPT"`)
+	cmd.Dir = j.directory
+	cmd.Env = append(os.Environ(), "SIGNING_KEY="+key, "SCRIPT="+j.script)
 
-	cmd := exec.Command("bash", "-e", "-c", s.script)
-	cmd.Dir = s.directory
-	cmd.Env = append(os.Environ(), "SIGNING_KEY="+key, "REVISION=abc", "GITHUB_OUTPUT="+result)
+	output, err := cmd.CombinedOutput()
 
-	text, err := cmd.CombinedOutput()
-	answer, _ := os.ReadFile(result)
-
-	return string(text), strings.TrimSpace(string(answer)), err
+	return string(output), err
 }
 
-func TestTheJobSignsTheRegistrySoThatForgeOpensIt(t *testing.T) {
-	t.Parallel()
+func TestTheSignatureProvesTheFilesTheRecordAndTheRegistry(t *testing.T) {
+	key := registrytest.NewKey(t)
+	job := finishedBuild(t)
 
-	for compression, extension := range map[string]string{"": ".tar.gz", workflowcontroller.CompressionNone: ".tar"} {
-		key := registrytest.NewKey(t)
-		registry := `{"revision":"abc"}`
-		job := newSigner(t, compression, extension).carries(registry)
+	output, err := job.signs(key.Private)
+	require.NoError(t, err, output)
 
-		output, signed, err := job.run(key.Private)
-		require.NoError(t, err, output)
-		require.Equal(t, "signed=true", signed)
+	registry, err := os.ReadFile(filepath.Join(job.directory, ".forge-ci/artifacts/registry/index.json"))
+	require.NoError(t, err)
+	signature, err := os.ReadFile(filepath.Join(job.directory, ".forge-ci/signed/build/index.json.sig"))
+	require.NoError(t, err)
 
-		carried := t.TempDir()
-		text, err := exec.Command("tar", "-xf", filepath.Join(job.directory, "built-sign"+extension), "-C", carried).CombinedOutput()
-		require.NoError(t, err, string(text))
+	index, err := engineregistry.Open(registry, map[string][]byte{engineregistry.SignatureFile: signature}, key.PublicKeys)
+	require.NoError(t, err)
+	require.Equal(t, "abc", index.Revision)
 
-		signature, err := os.ReadFile(filepath.Join(carried, "registry", "index.json.sig"))
+	for _, file := range filesBelow(t, job.directory) {
+		content, err := os.ReadFile(file)
 		require.NoError(t, err)
-
-		index, err := engineregistry.Open([]byte(registry), signature, key.PublicKeys)
-		require.NoError(t, err)
-		require.Equal(t, "abc", index.Revision)
-
-		for _, file := range filesBelow(t, job.directory) {
-			content, err := os.ReadFile(file)
-			require.NoError(t, err)
-			require.NotContains(t, string(content), "PRIVATE KEY", file)
-		}
+		require.NotContains(t, string(content), "PRIVATE KEY", file)
 	}
+
+	t.Chdir(job.directory)
+
+	verify := func() error {
+		return signaturecontroller.New(fsadapter.New(), func() (engineregistry.Keys, error) { return key.PublicKeys, nil }).
+			Verify(".forge-ci/signed/build/SHA256SUMS", []string{".forge-ci/carried/built-build.tar", ".forge-ci/records/abc/build"})
+	}
+	require.NoError(t, verify())
+
+	job.writes(".forge-ci/records/abc/build/programs.json", `{"another":"record"}`)
+	require.ErrorIs(t, verify(), signaturecontroller.ErrDigests)
 }
 
 func filesBelow(t *testing.T, directory string) []string {
@@ -200,43 +242,27 @@ func filesBelow(t *testing.T, directory string) []string {
 	return files
 }
 
-func TestTheJobRefusesAMissingAndABrokenKeyByNameAndNeverPrintsIt(t *testing.T) {
+func TestAMissingOrBrokenKeyFailsWithItsNameAndNeverAppearsInTheLog(t *testing.T) {
 	t.Parallel()
 
 	for key, want := range map[string]string{
-		"": "The secret SIGNING_KEY is missing, so nothing can sign the registry of engines. Store the private key as the secret SIGNING_KEY of o/r.",
-		"-----BEGIN PRIVATE KEY-----\nU0VDUkVU\n-----END PRIVATE KEY-----": "The secret SIGNING_KEY holds no private Ed25519 key",
+		"": "Signing failed: secret SIGNING_KEY of o/r is missing",
+		"-----BEGIN PRIVATE KEY-----\nU0VDUkVU\n-----END PRIVATE KEY-----": "Signing failed: secret SIGNING_KEY of o/r is not an Ed25519 private key in PEM format",
 	} {
-		job := newSigner(t, "", ".tar.gz").carries(`{"revision":"abc"}`)
-
-		output, signed, err := job.run(key)
+		output, err := finishedBuild(t).signs(key)
 		require.Error(t, err)
 		require.Contains(t, output, want)
 		require.NotContains(t, output, "U0VDUkVU")
-		require.Empty(t, signed)
-		require.NoFileExists(t, filepath.Join(job.directory, "built-sign.tar.gz"))
 	}
 }
 
-func TestTheJobSignsOnlyTheRegistryOfItsOwnStageAndItsOwnRevision(t *testing.T) {
+func TestABuildWithoutAFileFailsBeforeTheSignature(t *testing.T) {
 	t.Parallel()
 
-	key := registrytest.NewKey(t).Private
+	job := finishedBuild(t)
+	require.NoError(t, os.Remove(filepath.Join(job.directory, ".forge-ci/carried/built-build.tar")))
 
-	output, signed, err := newSigner(t, "", ".tar.gz").carries(`{"revision":"another"}`).run(key)
+	_, err := job.signs(registrytest.NewKey(t).Private)
 	require.Error(t, err)
-	require.Contains(t, output, "The registry belongs to another revision than abc")
-	require.Empty(t, signed)
-
-	output, signed, err = newSigner(t, "", ".tar.gz").carriesAs("build-evil", `{"revision":"abc"}`).run(key)
-	require.NoError(t, err, output)
-	require.Equal(t, "signed=false", signed)
-}
-
-func TestTheJobPassesWhenNoRegistryWaitsForASignature(t *testing.T) {
-	t.Parallel()
-
-	output, signed, err := newSigner(t, "", ".tar.gz").run("")
-	require.NoError(t, err, output)
-	require.Equal(t, "signed=false", signed)
+	require.NoDirExists(t, filepath.Join(job.directory, ".forge-ci/signed/build/SHA256SUMS.sig"))
 }

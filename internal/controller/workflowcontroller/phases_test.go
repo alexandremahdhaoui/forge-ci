@@ -92,8 +92,10 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 	_, err := workflowcontroller.ParseSpec(spec("stage", declared))
 	require.NoError(t, err)
 
-	_, err = workflowcontroller.ParseSpec(spec("whole", declared))
-	require.ErrorContains(t, err, "needs a command workflow and jobs: stage or jobs: substage")
+	for _, jobs := range []string{"whole", "substage"} {
+		_, err = workflowcontroller.ParseSpec(spec(jobs, declared))
+		require.ErrorContains(t, err, "signature requires kind: command and jobs: stage")
+	}
 
 	another := []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
 

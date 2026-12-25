@@ -17,6 +17,7 @@ package artifactdircontroller
 import (
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -105,17 +106,19 @@ func (c *Controller) Get(in citypes.ArtifactGetInput) (citypes.ArtifactGetOutput
 	for _, artifact := range in.Artifacts {
 		rest, ok := strings.CutPrefix(artifact.Location, ArtifactScheme)
 		if !ok {
-			out.Artifacts = append(out.Artifacts, artifact)
+			if !in.InPlace || isRemote(artifact.Location) {
+				out.Artifacts = append(out.Artifacts, artifact)
+			}
 
 			continue
 		}
 
-		revision, rel, ok := strings.Cut(rest, "/")
-		if !ok || revision == "" || rel == "" {
-			return citypes.ArtifactGetOutput{}, fmt.Errorf("%w: %s", ErrArtifactURL, artifact.Location)
+		rel, ok := strings.CutPrefix(rest, in.Revision+"/")
+		if !ok || rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return citypes.ArtifactGetOutput{}, fmt.Errorf("%w: %s is not a file of the revision %s", ErrArtifactURL, artifact.Location, in.Revision)
 		}
 
-		src := filepath.Join(in.Root, ArtifactDir, revision, filepath.FromSlash(rel))
+		src := filepath.Join(in.Root, ArtifactDir, in.Revision, filepath.FromSlash(rel))
 		dst := filepath.Join(in.Root, filepath.FromSlash(rel))
 
 		here, err := fs.Exists(src)
@@ -130,6 +133,17 @@ func (c *Controller) Get(in citypes.ArtifactGetInput) (citypes.ArtifactGetOutput
 		dir, err := fs.IsDir(src)
 		if err != nil {
 			return citypes.ArtifactGetOutput{}, fmt.Errorf("getting %s: %w", rel, err)
+		}
+
+		if in.InPlace {
+			artifact.Location = path.Join(ArtifactDir, in.Revision, rel)
+			if dir {
+				artifact.Location = "file://" + src
+			}
+
+			out.Artifacts = append(out.Artifacts, artifact)
+
+			continue
 		}
 
 		if dir {
@@ -159,6 +173,10 @@ func (c *Controller) Get(in citypes.ArtifactGetInput) (citypes.ArtifactGetOutput
 	}
 
 	return out, nil
+}
+
+func isRemote(location string) bool {
+	return strings.Contains(location, ":") && !strings.HasPrefix(location, "file://")
 }
 
 func treeTravels(artifact forge.Artifact) bool {

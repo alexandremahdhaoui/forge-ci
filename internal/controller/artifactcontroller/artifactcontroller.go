@@ -152,7 +152,7 @@ func (c *Controller) Plan(in citypes.ArtifactInput) (Plan, error) {
 		byAsset[asset] = path
 
 		plan.Uploads = append(plan.Uploads, Upload{
-			Repo: repositoryOf(path), Path: path, Asset: asset, Name: artifact.Name, OS: artifact.OS, Arch: artifact.Arch,
+			Repo: repositoryOf(strings.TrimPrefix(path, citypes.ArtifactDir+"/"+in.Revision+"/")), Path: path, Asset: asset, Name: artifact.Name, OS: artifact.OS, Arch: artifact.Arch,
 		})
 	}
 

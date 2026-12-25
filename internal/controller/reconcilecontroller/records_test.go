@@ -29,6 +29,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
+	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
 type jobs struct {
@@ -167,7 +168,10 @@ func TestAnEngineLearnsWhichStagePublishesAndWhatEachSubstageReads(t *testing.T)
 	builder := substage("default", []string{"build"})
 	builder.Uses = []string{}
 
-	p := pipeline(stage("test", substage("default", []string{"build"})), stage("build", builder), releaseStage())
+	release := releaseStage()
+	release.Substages = append(release.Substages, substage("announce", []string{"build"}))
+
+	p := pipeline(stage("test", substage("default", []string{"build"})), stage("build", builder), release)
 
 	engines := newFakeEngines(t)
 	_, err := reconcile(t, engines.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
@@ -179,5 +183,51 @@ func TestAnEngineLearnsWhichStagePublishesAndWhatEachSubstageReads(t *testing.T)
 	require.Equal(t, []bool{false, false, true}, []bool{stages[0].Publishes, stages[1].Publishes, stages[2].Publishes})
 	require.Empty(t, stages[0].Substages[0].Uses)
 	require.Empty(t, stages[1].Substages[0].Uses, "an empty list reads nothing")
-	require.Equal(t, []string{"test/default", "build/default"}, stages[2].Substages[0].Uses, "no list reads everything")
+	require.Equal(t, []string{"build/default"}, stages[2].Substages[0].Uses)
+	require.Empty(t, stages[2].Substages[1].Uses, "no list reads nothing beside an artifact engine")
+}
+
+func builtTool() citypes.RunOutput {
+	return citypes.RunOutput{Status: citypes.StatusPassed, Forge: &citypes.ForgeResult{Artifacts: []forge.Artifact{
+		{Name: "tool", Type: "binary", OS: "linux", Arch: "amd64", Location: "forge-ci-artifact://rev/golden-rust/tool"},
+	}}}
+}
+
+func TestAStageThatPublishesNeverCopiesAFileOfAnotherJobIntoItsWorkspace(t *testing.T) {
+	ci := evaluated(t, threeStages())
+	ci.engines.runOutputs["build/default"] = builtTool()
+	test, build, release := t.TempDir(), t.TempDir(), t.TempDir()
+
+	require.NoError(t, ci.run(test, "test"))
+	ci.handsOver(test, build, "test")
+	require.NoError(t, ci.run(build, "build"))
+
+	ci.handsOver(test, release, "test")
+	ci.handsOver(build, release, "build")
+	ci.engines.restored, ci.engines.copied = nil, false
+	require.NoError(t, ci.run(release, "release"))
+	require.NotEmpty(t, ci.engines.restored)
+	require.False(t, ci.engines.copied)
+}
+
+func TestTheStageThatTheWorkflowSignsWritesTheRegistryOfItsOwnFilesAndPublishesNothing(t *testing.T) {
+	registry := config.Substage{Name: "registry", Engine: "gh", Uses: []string{}, Needs: []string{"default"}}
+	p := pipeline(stage("build", substage("default", []string{"build"}), registry), releaseStage())
+	p.Engines[0].Spec = map[string]any{"workflows": []any{map[string]any{"signature": map[string]any{"stage": "build"}}}}
+
+	ci := evaluated(t, p)
+	ci.engines.runOutputs["build/default"] = builtTool()
+	ci.engines.waitsForASignature = true
+	build, release := t.TempDir(), t.TempDir()
+
+	require.NoError(t, ci.run(build, "build"))
+	require.Equal(t, ci.state, ci.engines.store, "the job that signs has no token and writes no state")
+	require.Len(t, ci.engines.published, 1)
+	require.Equal(t, "tool", ci.engines.published[0].Artifacts[0].Name)
+
+	ci.handsOver(build, release, "build")
+	ci.engines.waitsForASignature = false
+	require.NoError(t, ci.run(release, "release"))
+	require.Equal(t, ci.engines.published[0].Artifacts, ci.engines.published[1].Artifacts)
+	require.Equal(t, []string{"build/default", "build/registry", "release/publish"}, ci.runsInTheState())
 }

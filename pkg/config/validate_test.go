@@ -255,3 +255,15 @@ stages:
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `engines[1] (here): manager "ghost" is not declared`)
 }
+
+func TestAnArtifactEngineListsTheSubstagesItPublishes(t *testing.T) {
+	p := base()
+	p.Engines = append(p.Engines, config.Engine{Alias: "gh", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local"})
+	p.Stages = append(p.Stages, config.Stage{Name: "release", Substages: []config.Substage{{Name: "publish", Engine: "gh"}}})
+	requireInvalid(t, p, "stages[1] (release): substages[0] (publish): missing key uses, list the substages that build the files to publish")
+
+	for _, uses := range [][]string{{}, {"build/default"}} {
+		p.Stages[1].Substages[0].Uses = uses
+		require.NoError(t, p.Validate())
+	}
+}

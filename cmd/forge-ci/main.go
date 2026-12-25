@@ -22,13 +22,16 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/driver/clidriver"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/enginecli"
+	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/engineversion"
 )
 
@@ -55,6 +58,7 @@ func main() {
 
 			return clidriver.New(os.Stdout, reconciler).
 				WithGitHub(githubFor(git)).
+				WithVerifier(signaturecontroller.New(fsadapter.New(), engineregistry.PublicKeys)).
 				AlreadyApplying(applying).
 				Run(context.Background(), os.Args[1:])
 		},

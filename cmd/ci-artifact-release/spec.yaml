@@ -78,13 +78,13 @@ notes: 'A dirty revision is refused. It was never proven, so releasing it publis
 
   forge reads its registry of engines from the releases of forge-self-factory. In
 
-  this repository the engine needs two stages. The first stage writes
+  this repository the engine needs two stages. The stage that builds writes
 
   .forge-ci/artifacts/registry/index.json with the address, the kind and the
 
-  programs of every engine, and publishes nothing. The job sign of the workflow
+  programs of every engine, sends no request and publishes nothing. The same job
 
-  writes the signature index.json.sig beside this file. The second stage checks the
+  writes the signature index.json.sig. The stage that publishes checks the
 
   signature with the newest public key of forge, compares the registry with the
 

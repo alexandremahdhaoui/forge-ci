@@ -99,7 +99,7 @@ func NewHandlers() Handlers {
 			}
 
 			out, err := artifactDir.Get(citypes.ArtifactGetInput{
-				Revision: in.Revision, Artifacts: artifacts, Root: in.Root, Spec: in.Spec,
+				Revision: in.Revision, Artifacts: artifacts, Root: in.Root, InPlace: in.InPlace, Spec: in.Spec,
 			})
 			if err != nil {
 				return nil, err

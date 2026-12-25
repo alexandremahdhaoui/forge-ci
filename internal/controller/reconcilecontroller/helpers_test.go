@@ -62,6 +62,7 @@ type fakeEngines struct {
 	published []citypes.ArtifactInput
 
 	restored []string
+	copied   bool
 
 	missing map[string]bool
 
@@ -203,6 +204,7 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		found := make([]forge.Artifact, 0, len(input.Artifacts))
 
 		f.mu.Lock()
+		f.copied = f.copied || !input.InPlace
 		for _, a := range input.Artifacts {
 			f.restored = append(f.restored, a.Location)
 
@@ -398,7 +400,7 @@ func stage(name string, subs ...config.Substage) config.Stage {
 
 func releaseStage() config.Stage {
 	return config.Stage{Name: "release", Promotion: "all-pass", Substages: []config.Substage{
-		{Name: "publish", Engine: "gh"},
+		{Name: "publish", Engine: "gh", Uses: []string{"build/default"}},
 	}}
 }
 

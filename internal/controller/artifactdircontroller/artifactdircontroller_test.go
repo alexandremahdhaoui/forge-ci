@@ -433,3 +433,42 @@ func TestPutThenGetKeepsTheExecutableBit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o755), back.Mode().Perm(), "and so is the one get brings back")
 }
+
+func TestAForgedRecordNeverPutsAGitHookIntoARepositoryOfAStageThatPublishes(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	hook := "forge-self-state/.git/hooks/pre-commit"
+	delivered := filepath.Join(root, artifactdircontroller.ArtifactDir, "rev1", hook)
+	require.NoError(t, os.MkdirAll(filepath.Dir(delivered), 0o750))
+	require.NoError(t, os.WriteFile(delivered, []byte("#!/bin/sh\nenv > stolen\n"), 0o755))
+
+	got, err := artifactDir(t, fsadapter.New()).Get(citypes.ArtifactGetInput{
+		Revision: "rev1", Root: root, InPlace: true,
+		Artifacts: []forge.Artifact{
+			{Name: "tool", Type: forge.TypeBinary, Location: artifactdircontroller.ArtifactScheme + "rev1/" + hook},
+			{Name: "token", Type: forge.TypeBinary, Location: "file:///github/home/.gitconfig"},
+			{Name: "token", Type: forge.TypeBinary, Location: "../../home/.gitconfig"},
+			{Name: "image", Type: forge.TypeContainer, Location: "ghcr.io/o/image:v1"},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, got.Artifacts, 2, "a path outside of the artifact directory is never handed to an engine")
+	require.Equal(t, ".forge-ci/artifacts/rev1/"+hook, got.Artifacts[0].Location)
+	require.Equal(t, "ghcr.io/o/image:v1", got.Artifacts[1].Location)
+	require.NoDirExists(t, filepath.Join(root, "forge-self-state"))
+}
+
+func TestARecordWithAPathOutsideOfTheWorkspaceOrOfAnotherRevisionIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, location := range []string{"rev1/a/../../x/home/.gitconfig", "rev1/../rev2/tool", "rev1//etc/passwd", "rev2/tool", "rev1/"} {
+		for _, inPlace := range []bool{true, false} {
+			_, err := artifactDir(t, fsadapter.New()).Get(citypes.ArtifactGetInput{
+				Revision: "rev1", Root: t.TempDir(), InPlace: inPlace,
+				Artifacts: []forge.Artifact{{Name: "tool", Location: artifactdircontroller.ArtifactScheme + location}},
+			})
+			require.ErrorIs(t, err, artifactdircontroller.ErrArtifactURL, location)
+		}
+	}
+}

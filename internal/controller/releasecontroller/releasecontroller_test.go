@@ -232,10 +232,14 @@ stages:
     substages:
       - name: registry
         engine: publish
+        uses:
+          - build/default
   - name: release
     substages:
       - name: default
         engine: publish
+        uses:
+          - build/default
 `, "RELEASED", released))
 }
 

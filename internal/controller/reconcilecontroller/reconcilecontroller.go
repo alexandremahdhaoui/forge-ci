@@ -291,8 +291,8 @@ func (c *Controller) applyPhases(
 	for _, stage := range p.Stages {
 		var carried []forge.Artifact
 
-		if publishes(index, stage) {
-			carried, err = c.carryForward(ctx, index, revision, root, stagesBefore(p, stage.Name), usesOf(stage))
+		if hasArtifactEngine(index, stage) {
+			carried, err = c.carryForward(ctx, index, revision, root, stagesBefore(p, stage.Name), usesOf(index, stage), true)
 			if err != nil {
 				return Report{}, fmt.Errorf("carrying what the stages before %q built: %w", stage.Name, err)
 			}
@@ -654,10 +654,22 @@ func (c *Controller) applyStage(
 				continue
 			}
 
+			siblings := make([]citypes.Run, 0, len(sub.Needs))
+			for _, needed := range sub.Needs {
+				siblings = append(siblings, report.Runs[at[needed]])
+			}
+
 			wg.Add(1)
 
 			go func() {
 				defer wg.Done()
+
+				carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
+				if err != nil {
+					failures[i] = err
+
+					return
+				}
 
 				run, wasReused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)
 				report.Runs[i] = run
@@ -993,7 +1005,7 @@ func declaredStages(p config.Pipeline, index engineIndex) []citypes.DeclaredStag
 
 		for _, sub := range stage.Substages {
 			uses := sub.Uses
-			if uses == nil {
+			if uses == nil && !hasArtifactEngine(index, stage) {
 				uses = earlier
 			}
 
@@ -1004,7 +1016,7 @@ func declaredStages(p config.Pipeline, index engineIndex) []citypes.DeclaredStag
 		}
 
 		out = append(out, citypes.DeclaredStage{
-			Name: stage.Name, DisplayName: stage.DisplayName, Publishes: publishes(index, stage), Substages: subs,
+			Name: stage.Name, DisplayName: stage.DisplayName, Publishes: publishes(p, index, stage), Substages: subs,
 		})
 		earlier = append(earlier, names...)
 	}

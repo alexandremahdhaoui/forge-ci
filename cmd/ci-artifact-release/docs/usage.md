@@ -72,10 +72,10 @@ host happens to carry, so it cannot be pointed at the credential the pipeline
 declared, and it is not in every image a job runs in.
 
 forge reads its registry of engines from the releases of forge-self-factory. In
-this repository the engine needs two stages. The first stage writes
+this repository the engine needs two stages. The stage that builds writes
 .forge-ci/artifacts/registry/index.json with the address, the kind and the
-programs of every engine, and publishes nothing. The job sign of the workflow
-writes the signature index.json.sig beside this file. The second stage checks the
+programs of every engine, sends no request and publishes nothing. The same job
+writes the signature index.json.sig. The stage that publishes checks the
 signature with the newest public key of forge, compares the registry with the
 programs, and then publishes both files. The engine never sees the private key.
 When forge also holds an ML-DSA-65 key, the release needs index.json.mldsa65.sig too.

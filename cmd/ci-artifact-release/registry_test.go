@@ -102,7 +102,7 @@ func (r toolchainRelease) writesTheRegistry() string {
 	require.NoError(r.t, err)
 	require.False(r.t, out.Published)
 	require.Empty(r.t, out.URL)
-	require.Contains(r.t, out.Reason, "waits for its signature")
+	require.Contains(r.t, out.Reason, "has no signature yet")
 
 	return filepath.Join(r.root, citypes.RegistryFile)
 }
@@ -247,7 +247,17 @@ func TestARegistryWithoutItsSecondSignatureWaitsAndNamesBothFiles(t *testing.T) 
 	out, err := release.publish()
 	require.NoError(t, err)
 	require.False(t, out.Published)
-	require.Contains(t, out.Reason, "This release needs index.json.sig and index.json.mldsa65.sig beside it")
+	require.Contains(t, out.Reason, "missing index.json.sig and index.json.mldsa65.sig")
+}
+
+func (r toolchainRelease) refuses(known engineregistry.Keys) error {
+	r.t.Helper()
+
+	return refuseAnUnsignedReleaseBefore(r.t.Context(), r.api, home, known)
+}
+
+func TestTheRegistryIsWrittenWithoutASingleRequestSoTheBuildNeedsNoToken(t *testing.T) {
+	releaseOfTheToolchain(t, registrytest.NewKey(t)).writesTheRegistry()
 }
 
 func TestAReleaseUpToTheLastOneWithOneSignatureNeedsNoSecondSignature(t *testing.T) {
@@ -259,7 +269,7 @@ func TestAReleaseUpToTheLastOneWithOneSignatureNeedsNoSecondSignature(t *testing
 			engineregistry.LastReleaseWithOneSignature + " without it. Write v0.98.0 to LastReleaseWithOneSignature in pkg/engineregistry/keys.go of forge",
 	} {
 		t.Run(last, func(t *testing.T) {
-			_, err := releaseOfTheToolchain(t, key).readsGitHub(signed(last), releaseBefore).publish()
+			err := releaseOfTheToolchain(t, key).readsGitHub(signed(last), releaseBefore).refuses(key.PublicKeys)
 			if want == "" {
 				require.NoError(t, err)
 
@@ -270,7 +280,7 @@ func TestAReleaseUpToTheLastOneWithOneSignatureNeedsNoSecondSignature(t *testing
 		})
 	}
 
-	_, err := releaseOfTheToolchain(t, key).readsGitHub(signed("v0.98.0"), signedTwice("v0.97.0"), releaseBefore).publish()
+	err := releaseOfTheToolchain(t, key).readsGitHub(signed("v0.98.0"), signedTwice("v0.97.0"), releaseBefore).refuses(key.PublicKeys)
 	require.ErrorContains(t, err, "Delete the release v0.98.0 on GitHub")
 }
 
@@ -290,30 +300,14 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 	key := registrytest.NewKey(t)
 
 	for name, broken := range map[string]struct {
-		change   func(t *testing.T, release *toolchainRelease)
-		releases []githubadapter.Release
-		want     string
+		change func(t *testing.T, release *toolchainRelease)
+		want   string
 	}{
 		"a version for which forge asks no registry": {
 			change: func(_ *testing.T, release *toolchainRelease) {
 				release.in.Version = engineregistry.LastReleaseWithoutRegistry
 			},
 			want: "forge never asks the release " + engineregistry.LastReleaseWithoutRegistry + " for a registry",
-		},
-		"a release without a signature came after the last expected one": {
-			change:   func(*testing.T, *toolchainRelease) {},
-			releases: []githubadapter.Release{unsigned("v0.98.0"), releaseBefore},
-			want:     "Write v0.98.0 to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge",
-		},
-		"a release without a signature came after a signed one": {
-			change:   func(*testing.T, *toolchainRelease) {},
-			releases: []githubadapter.Release{unsigned("v0.98.0"), signed("v0.97.0"), releaseBefore},
-			want:     "Delete the release v0.98.0 on GitHub, because a signed release exists already and must keep its registry",
-		},
-		"a release without a signature stands before a signed one": {
-			change:   func(*testing.T, *toolchainRelease) {},
-			releases: []githubadapter.Release{signed("v0.98.0"), unsigned("v0.97.0"), releaseBefore},
-			want:     "Delete the release v0.97.0 on GitHub",
 		},
 		"forge knows no key at all": {
 			change: func(*testing.T, *toolchainRelease) {
@@ -340,7 +334,7 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			release := releaseOfTheToolchain(t, key).readsGitHub(broken.releases...)
+			release := releaseOfTheToolchain(t, key)
 			broken.change(t, &release)
 
 			_, err := release.publish()
@@ -350,11 +344,28 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 	}
 }
 
+func TestAnUnsignedReleaseBeforeThisOneIsRefusedWithItsRepair(t *testing.T) {
+	key := registrytest.NewKey(t)
+
+	for want, releases := range map[string][]githubadapter.Release{
+		"Write v0.98.0 to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge":                     {unsigned("v0.98.0"), releaseBefore},
+		"Delete the release v0.98.0 on GitHub, because a signed release exists already and must keep its registry": {unsigned("v0.98.0"), signed("v0.97.0"), releaseBefore},
+		"Delete the release v0.97.0 on GitHub": {signed("v0.98.0"), unsigned("v0.97.0"), releaseBefore},
+	} {
+		release := releaseOfTheToolchain(t, key).readsGitHub(releases...)
+		sign(t, release.writesTheRegistry(), key)
+
+		_, err := release.publish()
+		require.ErrorContains(t, err, want)
+	}
+}
+
 func TestAReleaseAfterASignedReleaseGoesOn(t *testing.T) {
 	draft := unsigned("v0.98.1")
 	draft.Draft = true
 
-	releaseOfTheToolchain(t, registrytest.NewKey(t)).readsGitHub(draft, signed("v0.98.0"), releaseBefore).writesTheRegistry()
+	key := registrytest.NewKey(t)
+	require.NoError(t, releaseOfTheToolchain(t, key).readsGitHub(draft, signed("v0.98.0"), releaseBefore).refuses(key.PublicKeys))
 }
 
 func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
@@ -367,11 +378,12 @@ func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
 }
 
 func TestAPublicReleaseNeverNamesAnEngineOfAPrivateRepository(t *testing.T) {
-	release := releaseOfTheToolchain(t, registrytest.NewKey(t))
+	key := registrytest.NewKey(t)
+	release := releaseOfTheToolchain(t, key)
 	release.api.EXPECT().IsPrivate(mock.Anything, "o/m").Return(true, nil).Once()
 	release.readsGitHub(releaseBefore)
+	sign(t, release.writesTheRegistry(), key)
 
 	_, err := release.publish()
 	require.ErrorContains(t, err, "the repository of the engine tool is private")
-	require.NoFileExists(t, filepath.Join(release.root, citypes.RegistryFile))
 }

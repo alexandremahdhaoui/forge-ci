@@ -24,8 +24,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
-	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
@@ -183,6 +181,29 @@ func publish(
 		}
 	}
 
+	assemble := func() ([]staged, func(createdAt string) ([]byte, error), error) {
+		uploads, err := expandAssets(root, plan.Uploads, in.Spec)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		assets, digests, err := measure(root, uploads)
+
+		return assets, func(createdAt string) ([]byte, error) {
+			return artifactcontroller.BuildIndex(in.Revision, createdAt,
+				registrytypes.Release{Repo: github + home, Tag: plan.TagName}, digests, engines.engines)
+		}, err
+	}
+
+	if isToolchain(home) && !engines.hasSignatures() {
+		_, build, err := assemble()
+		if err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
+
+		return engines.waitForSignature(out, build)
+	}
+
 	// PREFLIGHT. Everything below reads and nothing writes, so a release
 	// that cannot complete fails before it has touched a remote. golden run
 	// 19 tagged six members and then met a missing asset; the six tags
@@ -246,29 +267,21 @@ func publish(
 	// Every asset is read and digested here, before the first write. A
 	// missing file fails the release with nothing tagged and nothing
 	// created.
-	uploads, err := expandAssets(root, plan.Uploads, in.Spec)
+	assets, build, err := assemble()
 	if err != nil {
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
-	assets, digests, err := measure(root, uploads)
-	if err != nil {
-		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
-	}
+	var files map[string][]byte
 
-	build := func(createdAt string) ([]byte, error) {
-		return artifactcontroller.BuildIndex(in.Revision, createdAt,
-			registrytypes.Release{Repo: github + home, Tag: plan.TagName}, digests, engines.engines)
-	}
+	if !isToolchain(home) {
+		index, err := build(now())
+		if err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
 
-	index, err := build(time.Now().UTC().Format(time.RFC3339))
-	if err != nil {
-		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
-	}
-
-	files := map[string][]byte{engineregistry.IndexFile: index}
-
-	if isToolchain(home) {
+		files = map[string][]byte{engineregistry.IndexFile: index}
+	} else {
 		if err := errors.Join(
 			refuseAnUnsignedReleaseBefore(ctx, api, home, engines.known),
 			refusePrivateRepositories(ctx, api, home, engines.engines),
@@ -276,20 +289,14 @@ func publish(
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 
-		signed, err := engines.signed(in.Revision, build)
+		files, err = engines.signed(in.Revision, build)
 		if err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 
-		if signed == nil {
-			out.Index = string(index)
-			out.Reason = fmt.Sprintf("the registry of engines waits for its signature in %s. This release needs %s beside it",
-				engines.file, strings.Join(engines.known.SignatureFiles(), " and "))
-
-			return out, engines.write(index)
+		if files == nil {
+			return engines.waitForSignature(out, build)
 		}
-
-		files = signed
 	}
 
 	out.Index = string(files[engineregistry.IndexFile])

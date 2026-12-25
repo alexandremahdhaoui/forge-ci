@@ -74,6 +74,8 @@ func (c *Controller) applyNamedStage(
 
 	stage := p.Stages[at]
 
+	index.withoutState = !publishes(p, index, stage)
+
 	index, err := c.withRecords(ctx, index, root, revision.ID, p.Stages[:at+1])
 	if err != nil {
 		return Report{}, err
@@ -105,7 +107,7 @@ func (c *Controller) applyNamedStage(
 	var carried []forge.Artifact
 
 	if at > 0 {
-		carried, err = c.carryForward(ctx, index, revision, root, p.Stages[:at], usesOf(stage))
+		carried, err = c.carryForward(ctx, index, revision, root, p.Stages[:at], usesOf(index, stage), hasArtifactEngine(index, stage))
 		if err != nil {
 			return Report{}, fmt.Errorf("carrying what the stages before %q built: %w", stage.Name, err)
 		}
@@ -138,7 +140,6 @@ func (c *Controller) withRecords(ctx context.Context, index engineIndex, root, r
 
 	index.recordRoot = root
 	index.records = map[string]citypes.Run{}
-	index.withoutState = !publishes(index, stages[len(stages)-1])
 
 	for _, kept := range records {
 		index.records[runKey(revision, kept.Run.Stage, kept.Run.Substage)] = kept.Run
@@ -172,6 +173,24 @@ func (c *Controller) applyOneSubstage(
 	for _, sub := range stage.Substages {
 		if sub.Name != name {
 			continue
+		}
+
+		var siblings []citypes.Run
+
+		for _, needed := range sub.Needs {
+			run, err := c.getRun(ctx, index, runKey(revision.ID, stage.Name, needed))
+			if err != nil {
+				return StageReport{}, err
+			}
+
+			if run != nil {
+				siblings = append(siblings, *run)
+			}
+		}
+
+		carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
+		if err != nil {
+			return StageReport{}, err
 		}
 
 		run, reused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)

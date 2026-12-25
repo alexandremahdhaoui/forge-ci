@@ -39,8 +39,7 @@ func pipelineWithTokens() workflowcontroller.Spec {
 	spec.Stages = []citypes.DeclaredStage{
 		{Name: "test", Substages: []citypes.DeclaredSubstage{{Name: "unit"}}},
 		{Name: "build", Substages: []citypes.DeclaredSubstage{{Name: "programs"}}},
-		{Name: "index", Publishes: true, Substages: []citypes.DeclaredSubstage{{Name: "registry", Uses: []string{"build/programs"}}}},
-		{Name: "release", Publishes: true, Substages: []citypes.DeclaredSubstage{{Name: "github", Uses: []string{"build/programs", "index/registry"}}}},
+		{Name: "release", Publishes: true, Substages: []citypes.DeclaredSubstage{{Name: "github", Uses: []string{"build/programs"}}}},
 	}
 	spec.Repos = []citypes.DeclaredRepo{{Name: "tool"}}
 	spec.Workspace.ToolchainScript = "go install ./cmd/..."
@@ -53,7 +52,7 @@ func pipelineWithTokens() workflowcontroller.Spec {
 	spec.Workflows[0].Token = true
 	spec.Workflows[0].Packages = true
 	spec.Workflows[0].ReportFailure = true
-	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "index", Secret: "SIGNING_KEY"}
+	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", Secret: "SIGNING_KEY"}
 
 	return spec
 }
@@ -94,16 +93,17 @@ func TestOnlyTheFixedJobsAndAStageThatPublishesHoldATokenOrARight(t *testing.T) 
 	publishes := map[string]string{"contents": "write", "packages": "write"}
 
 	for granularity, stages := range map[string][]string{
-		workflowcontroller.JobsPerStage:    {"test", "build", "index", "release"},
-		workflowcontroller.JobsPerSubstage: {"test-unit", "build-programs", "index-registry", "release-github"},
+		workflowcontroller.JobsPerStage:    {"test", "build", "release"},
+		workflowcontroller.JobsPerSubstage: {"test-unit", "build-programs", "release-github"},
 	} {
 		spec := pipelineWithTokens()
+		spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{}
 		spec.Jobs = granularity
 		jobs := jobsOf(t, spec)
 
 		rights := map[string]map[string]string{
 			"self-reconcile": {"contents": "write"}, "evaluate": {"contents": "write"},
-			stages[0]: {}, stages[1]: {}, stages[2]: publishes, "sign": {}, stages[3]: publishes,
+			stages[0]: {}, stages[1]: {}, stages[2]: publishes,
 			"report": {"issues": "write"},
 		}
 		require.Len(t, jobs, len(rights))
@@ -139,6 +139,7 @@ func TestAJobWithATokenAndAJobWhoseFilesReachTheReleaseNeverTouchACache(t *testi
 	}
 
 	spec := pipelineWithTokens()
+	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{}
 	spec.Stages[1].Substages[0].Uses = []string{"test/unit"}
 
 	for name, one := range jobsOf(t, spec) {
@@ -165,8 +166,7 @@ func TestAStageReadsOnlyTheFilesItNamesAndTheRecordsOfAllStagesBeforeIt(t *testi
 	for name, want := range map[string]struct{ files, records []string }{
 		"test":    {},
 		"build":   {records: []string{"test"}},
-		"index":   {files: []string{"build"}, records: []string{"test", "build"}},
-		"release": {files: []string{"build", "index", "sign"}, records: []string{"test", "build", "index"}},
+		"release": {files: []string{"build"}, records: []string{"test", "build"}},
 	} {
 		text := jobs[name].text
 		require.Equal(t, len(want.files), strings.Count(text, "pattern: built-"), name)

@@ -457,6 +457,10 @@ func (p Pipeline) Validate() error {
 		for j, sub := range s.Substages {
 			subWhere := fmt.Sprintf("%s: substages[%d] (%s)", where, j, sub.Name)
 
+			if i > 0 && sub.Uses == nil && engines[sub.Engine] == PortArtifact {
+				add("%s: missing key uses, list the substages that build the files to publish", subWhere)
+			}
+
 			for _, u := range sub.Uses {
 				stageName, subName, ok := strings.Cut(u, "/")
 				if !ok {
@@ -575,7 +579,7 @@ func (p Pipeline) SignedReleases() []string {
 	var repos []string
 
 	for _, stage := range p.Stages {
-		if !p.signs(stage.Name) {
+		if !p.Signs(stage.Name) {
 			continue
 		}
 
@@ -591,7 +595,7 @@ func (p Pipeline) SignedReleases() []string {
 	return repos
 }
 
-func (p Pipeline) signs(stage string) bool {
+func (p Pipeline) Signs(stage string) bool {
 	for _, engine := range p.Engines {
 		workflows, _ := engine.Spec["workflows"].([]any)
 

@@ -37,10 +37,11 @@ const EnvInApply = "FORGE_CI_IN_APPLY"
 
 var (
 	ErrUsage = errors.New(
-		"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release> [flags]")
-	ErrBlocked = errors.New("the pipeline did not advance")
-	ErrRecurse = errors.New("apply cannot run inside apply")
-	ErrNoGit   = errors.New("this build was wired without a GitHub client")
+		"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release|verify> [flags]")
+	ErrBlocked  = errors.New("the pipeline did not advance")
+	ErrRecurse  = errors.New("apply cannot run inside apply")
+	ErrNoGit    = errors.New("this build was wired without a GitHub client")
+	ErrNoVerify = errors.New("this build cannot verify a signature")
 )
 
 // retiredPhases maps a phase name a workflow rendered by an earlier
@@ -70,10 +71,15 @@ type Publisher interface {
 // every code path that does not need one.
 type GitHubFor func(tokenEnv, apiBaseURL string) Publisher
 
+type Verifier interface {
+	Verify(digests string, paths []string) error
+}
+
 type Driver struct {
 	out        io.Writer
 	reconciler Reconciler
 	github     GitHubFor
+	verifier   Verifier
 	applying   bool
 }
 
@@ -87,6 +93,37 @@ func (d *Driver) WithGitHub(github GitHubFor) *Driver {
 	d.github = github
 
 	return d
+}
+
+func (d *Driver) WithVerifier(verifier Verifier) *Driver {
+	d.verifier = verifier
+
+	return d
+}
+
+func (d *Driver) verify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(d.out)
+
+	digests := fs.String("digests", "", "signed SHA256SUMS file, the signature is in the same directory with the suffix .sig")
+
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parsing flags: %w", err)
+	}
+
+	if *digests == "" || fs.NArg() == 0 {
+		return errors.New("usage: forge-ci verify --digests FILE PATH...")
+	}
+
+	if d.verifier == nil {
+		return ErrNoVerify
+	}
+
+	if err := d.verifier.Verify(*digests, fs.Args()); err != nil {
+		return err
+	}
+
+	return d.write("verified " + strings.Join(fs.Args(), ", ") + "\n")
 }
 
 func (d *Driver) AlreadyApplying(applying bool) *Driver {
@@ -104,6 +141,10 @@ func (d *Driver) Run(ctx context.Context, args []string) error {
 
 	if verb == "release" {
 		return d.release(ctx, args[1:])
+	}
+
+	if verb == "verify" {
+		return d.verify(args[1:])
 	}
 
 	p, root, opts, err := d.load(verb, args[1:])

@@ -57,6 +57,7 @@ func (c *Controller) carryForward(
 	root string,
 	before []config.Stage,
 	uses []string,
+	inPlace bool,
 ) ([]forge.Artifact, error) {
 	stages := make([]StageReport, 0, len(before))
 
@@ -89,16 +90,17 @@ func (c *Controller) carryForward(
 		return nil, nil
 	}
 
-	return c.restoreArtifacts(ctx, index, revision.ID, root, stages)
+	return c.restoreArtifacts(ctx, index, revision.ID, root, stages, inPlace)
 }
 
 // usesOf is what a stage's substages declared they read: the union of
 // their uses, or nil when any of them declared none.
-func usesOf(stage config.Stage) []string {
+func usesOf(index engineIndex, stage config.Stage) []string {
 	out := []string{}
+	readsOnlyWhatItLists := hasArtifactEngine(index, stage)
 
 	for _, sub := range stage.Substages {
-		if sub.Uses == nil {
+		if sub.Uses == nil && !readsOnlyWhatItLists {
 			return nil
 		}
 

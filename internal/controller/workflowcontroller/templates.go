@@ -20,7 +20,6 @@ import (
 	"path"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -215,7 +214,6 @@ const (
 	jobSelfReconcile = "self-reconcile"
 	jobEvaluate      = "evaluate"
 	jobStages        = "stages"
-	jobSign          = "sign"
 )
 
 // The two granularities of the stage jobs.
@@ -258,6 +256,7 @@ type job struct {
 
 	token     bool
 	publishes bool
+	signs     bool
 	caches    bool
 
 	upload bool
@@ -300,23 +299,19 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 		earlier []job
 	)
 
-	signatureOf := w.Signature.Stage
+	if err := spec.checkSignature(w); err != nil {
+		return nil, err
+	}
 
-	for i, stage := range spec.Stages {
+	for _, stage := range spec.Stages {
 		if stage.Name == jobSelfReconcile || stage.Name == jobEvaluate {
 			return nil, fmt.Errorf("stage %q takes the name of a fixed job; %s and %s are reserved",
 				stage.Name, jobSelfReconcile, jobEvaluate)
 		}
 
-		if i > 0 && spec.Stages[i-1].Name == signatureOf {
-			jobs = append(jobs, job{id: jobSign, needs: append([]string{jobEvaluate}, prev...), uses: slices.Clone(prev), gated: true})
-			prev = append(prev, jobSign)
-			signatureOf = ""
-		}
-
 		common := job{
 			gated: true, upload: true, earlier: earlier, stage: stage.Name,
-			token: stage.Publishes, publishes: stage.Publishes,
+			token: stage.Publishes, publishes: stage.Publishes, signs: stage.Name == w.Signature.Stage,
 		}
 
 		var ofStage []job
@@ -327,7 +322,7 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 			one.step = "Run stage " + stage.Name
 			one.flags = "--phase stages --stage " + stage.Name
 			one.needs = append([]string{jobEvaluate}, prev...)
-			one.uses = usedJobs(spec, w.Signature, stageUses(stage))
+			one.uses = dedupe(append(signedJobs(earlier), usedJobs(spec, stageUses(stage))...))
 			ofStage = append(ofStage, one)
 		} else {
 			for _, sub := range stage.Substages {
@@ -341,7 +336,7 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				one.step = "Run " + stage.Name + " " + sub.Name
 				one.flags = "--phase stages --stage " + stage.Name + " --substage " + sub.Name
 				one.needs = slices.Concat([]string{jobEvaluate}, prev, siblings)
-				one.uses = dedupe(append(usedJobs(spec, w.Signature, sub.Uses), siblings...))
+				one.uses = dedupe(append(usedJobs(spec, sub.Uses), siblings...))
 				ofStage = append(ofStage, one)
 			}
 		}
@@ -353,10 +348,6 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 
 		jobs = append(jobs, ofStage...)
 		earlier = slices.Concat(earlier, ofStage)
-	}
-
-	if signatureOf != "" {
-		return nil, fmt.Errorf("workflow %q: signature names the stage %q, and the pipeline has no such stage in front of another stage", w.Name, signatureOf)
 	}
 
 	allowCaches(jobs)
@@ -390,73 +381,6 @@ func allowCaches(jobs []job) {
 	}
 }
 
-func writeSignatureJob(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
-	fmt.Fprintf(b, "  %s:\n    name: Sign the registry of engines\n", j.id)
-	writeList(b, "    ", "needs", j.needs)
-	fmt.Fprintf(b, "    if: needs.%s.outputs.outcome == 'proceed'\n    runs-on: %s\n    permissions: {}\n    steps:", jobEvaluate, spec.RunsOn)
-
-	archives := make([]string, 0, len(j.uses))
-
-	for _, used := range j.uses {
-		archives = append(archives, "built-"+used+tarExt(spec))
-		fmt.Fprintf(b, "\n      - name: Bring back what %s built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-%s\n          merge-multiple: true\n",
-			used, spec.Actions.DownloadArtifact, used)
-	}
-
-	b.WriteString(strings.NewReplacer(
-		"<archives>", strings.Join(archives, " "),
-		"<stage>", w.Signature.Stage,
-		"<secret>", w.Signature.Secret,
-		"<upload>", spec.Actions.UploadArtifact,
-		"<registry>", citypes.RegistryInArtifactDir,
-		"<days>", strconv.Itoa(spec.Carry.Retention),
-		"<repo>", spec.Repo,
-		"<ext>", tarExt(spec),
-		"<evaluate>", jobEvaluate,
-		"<job>", j.id,
-	).Replace(`
-      - name: Sign the registry with openssl
-        id: sign
-        env:
-          REVISION: ${{ needs.<evaluate>.outputs.revision }}
-          <secret>: ${{ secrets.<secret> }}
-        run: |
-          for archive in <archives>; do
-            if [ -f "$archive" ] && tar -tf "$archive" | grep -x <registry> > found; then
-              tar -xOf "$archive" <registry> > index.json
-            fi
-          done
-          if [ ! -f index.json ]; then
-            echo "the stage <stage> wrote no registry, so nothing waits for a signature"
-            echo signed=false >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! grep -E "\"revision\": *\"$REVISION\"" index.json > found; then
-            echo "::error::The registry belongs to another revision than $REVISION, which this run releases, so nothing signs it."
-            exit 1
-          fi
-          if [ -z "$<secret>" ]; then
-            echo "::error::The secret <secret> is missing, so nothing can sign the registry of engines. Store the private key as the secret <secret> of <repo>."
-            exit 1
-          fi
-          mkdir -p "$(dirname <registry>)"
-          if ! printf '%s\n' "$<secret>" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in index.json -out <registry>.sig; then
-            echo "::error::The secret <secret> holds no private Ed25519 key in the PEM form that openssl genpkey writes."
-            exit 1
-          fi
-          tar -caf built-<job><ext> <registry>.sig
-          echo signed=true >> "$GITHUB_OUTPUT"
-
-      - name: Keep the signature for the jobs after this one
-        if: steps.sign.outputs.signed == 'true'
-        uses: <upload>
-        with:
-          name: built-${{ github.run_id }}-<job>
-          path: built-<job><ext>
-          retention-days: <days>
-`))
-}
-
 func stageTitle(stage citypes.DeclaredStage) string {
 	if stage.DisplayName != "" {
 		return stage.DisplayName
@@ -483,15 +407,11 @@ func stageUses(stage citypes.DeclaredStage) []string {
 	return out
 }
 
-func usedJobs(spec Spec, signature SignatureSpec, uses []string) []string {
+func usedJobs(spec Spec, uses []string) []string {
 	ids := make([]string, 0, len(uses))
 
 	for _, u := range uses {
 		stage, sub, _ := strings.Cut(u, "/")
-
-		if stage == signature.Stage {
-			ids = append(ids, jobSign)
-		}
 
 		if spec.Jobs == JobsPerSubstage {
 			ids = append(ids, stage+"-"+sub)
@@ -521,12 +441,6 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 	b.WriteString("\njobs:\n")
 
 	for _, j := range jobs {
-		if j.id == jobSign && w.Signature.Stage != "" {
-			writeSignatureJob(b, spec, w, j)
-
-			continue
-		}
-
 		fmt.Fprintf(b, "  %s:\n", j.id)
 
 		if j.name != "" {
@@ -584,11 +498,21 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 				fmt.Fprintf(b, "\n      - name: Bring back what %s built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-%s\n          merge-multiple: true\n          path: %s\n", used, spec.Actions.DownloadArtifact, used, carriedDir)
 			}
 
-			fmt.Fprintf(b, "\n      - name: Unpack it\n        run: |\n          mkdir -p %s\n          for f in %s/*%s; do\n            [ -e \"$f\" ] || continue\n            tar -x%sf \"$f\" -C %s\n          done\n", artifactDir, carriedDir, tarExt(spec), tarZ(spec), artifactDir)
+			for _, before := range j.earlier {
+				if before.signs {
+					writeVerify(b, spec, before)
+				}
+			}
+
+			writeUnpack(b, spec, j)
 		}
 
 		if j.upload {
 			fmt.Fprintf(b, "\n      - name: Mark what was here before this job ran\n        run: |\n          mkdir -p %s\n          touch %s\n", artifactDir, packMark)
+		}
+
+		if j.signs {
+			writeUnprivilegedUser(b)
 		}
 
 		fmt.Fprintf(b, "\n      - name: %s\n        id: phase\n", j.step)
@@ -606,11 +530,16 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 				"echo \"revision=$(sed -n 's/^revision //p' "+phaseOut+" | head -n 1)\" >> \"$GITHUB_OUTPUT\"")
 		case j.capture != "":
 			writeCapturedCommand(b, command, outcomeOutput(j.capture))
+		case j.signs:
+			writeAsNobody(b, command)
 		default:
 			writeIndented(b, command)
 		}
 
-		if j.upload {
+		if j.signs {
+			writeSignedPack(b, spec, j)
+			writeSign(b, spec, w, j)
+		} else if j.upload {
 			fmt.Fprintf(b, "\n      - name: Pack what this job built\n        id: pack\n        run: |\n          if [ -d %s ]; then\n            find %s -type f -newer %s -printf '%%P\\n' > %s\n          else\n            : > %s\n          fi\n          if [ -s %s ]; then\n            mkdir -p %s\n            tar -c%sf %s/built-%s%s -C %s -T %s\n            echo packed=true >> \"$GITHUB_OUTPUT\"\n          else\n            echo packed=false >> \"$GITHUB_OUTPUT\"\n          fi\n",
 				artifactDir, artifactDir, packMark, packList, packList, packList, carriedDir, tarZ(spec), carriedDir, j.id, tarExt(spec), artifactDir, packList)
 			fmt.Fprintf(b, "\n      - name: Keep what this job built for the jobs after it\n        if: steps.pack.outputs.packed == 'true'\n        uses: %s\n        with:\n          name: built-${{ github.run_id }}-%s\n          path: %s/built-%s%s\n          retention-days: %d\n", spec.Actions.UploadArtifact, j.id, carriedDir, j.id, tarExt(spec), spec.Carry.Retention)
@@ -626,7 +555,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 				spec.Actions.UploadArtifact, j.id, path, spec.Carry.Retention)
 		}
 
-		if j.id == jobEvaluate && slices.ContainsFunc(jobs, func(other job) bool { return !other.token && other.id != jobSign }) {
+		if j.id == jobEvaluate && slices.ContainsFunc(jobs, func(other job) bool { return !other.token }) {
 			writeMembersKeep(b, spec)
 		}
 
@@ -649,7 +578,7 @@ const (
 func writeMembersKeep(b *strings.Builder, spec Spec) {
 	b.WriteString(strings.NewReplacer(
 		"<private>", privateRepoOnly, "<members>", membersDir, "<archive>", membersArchive,
-		"<upload>", spec.Actions.UploadArtifact, "<days>", strconv.Itoa(spec.Carry.Retention),
+		"<upload>", spec.Actions.UploadArtifact,
 	).Replace(`
       - name: Pack the private members for the jobs without a token
         if: <private> && steps.phase.outputs.outcome == 'proceed'
@@ -670,7 +599,7 @@ func writeMembersKeep(b *strings.Builder, spec Spec) {
           path: <archive>
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: <days>
+          retention-days: 1
 `))
 }
 

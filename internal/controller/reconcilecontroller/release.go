@@ -401,15 +401,13 @@ func (c *Controller) putArtifacts(
 	return nil
 }
 
-// restoreArtifacts brings every run's artifacts back through the engine
-// that put them, so the release reads files on this machine whether or not
-// this machine built them.
 func (c *Controller) restoreArtifacts(
 	ctx context.Context,
 	index engineIndex,
 	revision string,
 	root string,
 	stages []StageReport,
+	inPlace bool,
 ) ([]forge.Artifact, error) {
 	out := []forge.Artifact{}
 
@@ -431,7 +429,7 @@ func (c *Controller) restoreArtifacts(
 			var got citypes.ArtifactGetOutput
 
 			err = c.caller.Call(ctx, engine.Engine, ToolGet, citypes.ArtifactGetInput{
-				Revision: revision, Artifacts: run.Forge.Artifacts, Root: root, Spec: orEmpty(engine.Spec),
+				Revision: revision, Artifacts: run.Forge.Artifacts, Root: root, InPlace: inPlace, Spec: orEmpty(engine.Spec),
 			}, &got)
 			if err != nil {
 				return nil, fmt.Errorf("restoring what %s/%s built: %w", stage.Name, run.Substage, err)

@@ -170,7 +170,7 @@ func (c *Controller) publish(
 	// shipped. Identical, name for name and byte for byte, means the previous
 	// release already is this release, and the revision is recorded under that
 	// number so a rerun converges by the record.
-	if decision.Previous != "" {
+	if decision.Previous != "" && !index.withoutState {
 		previousTag := artifactcontroller.TagName(p.Versioning.TagPrefix, decision.Previous)
 
 		prev, err := c.readRelease(ctx, index, "by-tag/"+previousTag)
@@ -247,16 +247,29 @@ func stagesBefore(p config.Pipeline, name string) []config.Stage {
 	return nil
 }
 
-// publishes answers whether this stage holds a substage that publishes, which
-// is what decides whether a whole apply needs to bring the earlier stages'
-// files back before running it. It has them on disk otherwise: put copies, so
-// what a stage built is still where it built it.
-func publishes(index engineIndex, stage config.Stage) bool {
-	for _, sub := range stage.Substages {
-		if _, err := index.require(sub.Engine, config.PortArtifact); err == nil {
-			return true
-		}
+func publishes(p config.Pipeline, index engineIndex, stage config.Stage) bool {
+	return hasArtifactEngine(index, stage) && !p.Signs(stage.Name)
+}
+
+func hasArtifactEngine(index engineIndex, stage config.Stage) bool {
+	return slices.ContainsFunc(stage.Substages, func(sub config.Substage) bool { return isArtifactEngine(index, sub.Engine) })
+}
+
+func isArtifactEngine(index engineIndex, alias string) bool {
+	_, err := index.require(alias, config.PortArtifact)
+
+	return err == nil
+}
+
+func (c *Controller) withSiblings(
+	ctx context.Context, index engineIndex, stage config.Stage, sub config.Substage, revision, root string,
+	carried []forge.Artifact, siblings []citypes.Run,
+) ([]forge.Artifact, error) {
+	if !isArtifactEngine(index, sub.Engine) || len(siblings) == 0 {
+		return carried, nil
 	}
 
-	return false
+	built, err := c.restoreArtifacts(ctx, index, revision, root, []StageReport{{Name: stage.Name, Runs: siblings}}, true)
+
+	return slices.Concat(carried, built), err
 }
