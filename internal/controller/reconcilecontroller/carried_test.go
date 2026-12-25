@@ -38,9 +38,10 @@ func TestAStageJobReadsWhatTheStageBeforeItBuilt(t *testing.T) {
 		stage("package", substage("default", []string{"build"})),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
@@ -70,9 +71,10 @@ func TestASubstageJobCarriesWhatTheStagesBeforeItBuilt(t *testing.T) {
 		stage("package", substage("default", []string{"build"})),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
@@ -112,9 +114,10 @@ func TestASubstageCarriesOnlyWhatItUses(t *testing.T) {
 		stage("package", packager),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})

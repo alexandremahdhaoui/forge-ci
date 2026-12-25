@@ -72,6 +72,7 @@ type fakeEngines struct {
 	failOn     map[call]error
 
 	declared     []citypes.Resource
+	stages       []citypes.DeclaredStage
 	realized     []string
 	bootstrapped bool
 
@@ -131,7 +132,11 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 
 	switch {
 	case tool == "declare":
+		var input citypes.DeclareInput
+		require.NoError(f.t, remarshal(in, &input))
+
 		f.mu.Lock()
+		f.stages = input.Stages
 		declared := append([]citypes.Resource{}, f.declared...)
 		f.mu.Unlock()
 

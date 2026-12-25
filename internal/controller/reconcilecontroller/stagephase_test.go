@@ -31,9 +31,10 @@ func TestOneJobPerStageReachesTheRelease(t *testing.T) {
 		releaseStage(),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
@@ -74,9 +75,10 @@ func TestOneJobPerSubstageAndTheNextStageAsksThePromotion(t *testing.T) {
 		releaseStage(),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
@@ -115,9 +117,10 @@ func TestAFailedSubstageJobBlocksTheStageAfterIt(t *testing.T) {
 		stage("publish", substage("default", []string{"build"})),
 	)
 
+	root := t.TempDir()
 	apply := func(opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 		return reconcile(t, f.caller(), gitAt(t, "abc123"), clock()).
-			Apply(context.Background(), p, "/work", opts)
+			Apply(context.Background(), p, root, opts)
 	}
 
 	_, err := apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})

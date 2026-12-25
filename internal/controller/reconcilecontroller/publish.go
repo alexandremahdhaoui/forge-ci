@@ -100,7 +100,7 @@ func (c *Controller) publishSubstage(
 
 	run.Gates = gates
 
-	if err := c.putJSON(ctx, index, KindRun, runKey(revision.ID, stage.Name, sub.Name), run); err != nil {
+	if err := c.keepRecord(ctx, index, record{Run: run}); err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 	}
 

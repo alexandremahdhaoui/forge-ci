@@ -74,14 +74,11 @@ func (c *Controller) applyNamedStage(
 
 	stage := p.Stages[at]
 
-	// The stage in front of this one must have advanced. The answer is the
-	// promotion's, and it is asked here rather than looked up, because the
-	// run records it reads are already the shared memory between processes
-	// and asking is a state read and one engine call.
-	//
-	// Looking it up needed a whole job of its own to write it - a checkout,
-	// a container, a toolchain, minutes of it - to decide something the job
-	// that needs the answer can decide for itself in seconds.
+	index, err := c.withRecords(ctx, index, root, revision.ID, p.Stages[:at+1])
+	if err != nil {
+		return Report{}, err
+	}
+
 	if at > 0 {
 		before := p.Stages[at-1]
 
@@ -105,12 +102,7 @@ func (c *Controller) applyNamedStage(
 		}
 	}
 
-	// A stage job runs targets or publishes, and both read what the stages
-	// before this one built.
-	var (
-		carried []forge.Artifact
-		err     error
-	)
+	var carried []forge.Artifact
 
 	if at > 0 {
 		carried, err = c.carryForward(ctx, index, revision, root, p.Stages[:at], usesOf(stage))
@@ -135,10 +127,32 @@ func (c *Controller) applyNamedStage(
 	report.Stages = []StageReport{stageReport}
 	report.Released = append(report.Released, stageReport.Released...)
 
-	// Nothing is recorded for the stage as a whole. The run records its
-	// substages left are the memory, and the stage after this one asks the
-	// promotion over them itself.
 	return report, nil
+}
+
+func (c *Controller) withRecords(ctx context.Context, index engineIndex, root, revision string, stages []config.Stage) (engineIndex, error) {
+	records, err := c.recordsOf(root, revision, stages)
+	if err != nil {
+		return engineIndex{}, err
+	}
+
+	index.recordRoot = root
+	index.records = map[string]citypes.Run{}
+	index.withoutState = !publishes(index, stages[len(stages)-1])
+
+	for _, kept := range records {
+		index.records[runKey(revision, kept.Run.Stage, kept.Run.Substage)] = kept.Run
+
+		if index.withoutState {
+			continue
+		}
+
+		if err := c.putRecord(ctx, index, kept); err != nil {
+			return engineIndex{}, fmt.Errorf("writing the record of %s/%s to the state: %w", kept.Run.Stage, kept.Run.Substage, err)
+		}
+	}
+
+	return index, nil
 }
 
 // applyOneSubstage runs one substage and its gates, and reports it as the

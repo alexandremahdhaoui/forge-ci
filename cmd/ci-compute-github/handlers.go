@@ -218,7 +218,7 @@ func toStages(in []DeclaredStage) []citypes.DeclaredStage {
 		}
 
 		out = append(out, citypes.DeclaredStage{
-			Name: s.Name, DisplayName: s.DisplayName, Substages: subs,
+			Name: s.Name, DisplayName: s.DisplayName, Publishes: s.Publishes, Substages: subs,
 		})
 	}
 

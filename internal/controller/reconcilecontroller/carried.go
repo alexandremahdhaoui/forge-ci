@@ -98,7 +98,7 @@ func usesOf(stage config.Stage) []string {
 	out := []string{}
 
 	for _, sub := range stage.Substages {
-		if len(sub.Uses) == 0 {
+		if sub.Uses == nil {
 			return nil
 		}
 

@@ -52,6 +52,9 @@ const (
 	PackMark = ".forge-ci/pack-mark"
 	PackList = ".forge-ci/pack-list"
 
+	RecordDir  = ".forge-ci/records"
+	MembersDir = ".forge-ci/members"
+
 	RegistryInArtifactDir = "registry/index.json"
 	RegistryFile          = ArtifactDir + "/" + RegistryInArtifactDir
 )
@@ -130,28 +133,18 @@ type DeclareInput struct {
 	Repos []DeclaredRepo `json:"repos,omitempty"`
 }
 
-// DeclaredStage is one stage by name with its substages, in order. An engine
-// that renders jobs is handed these, so DisplayName is what a person should
-// see where an engine would otherwise show the identifier.
 type DeclaredStage struct {
 	Name        string             `json:"name"`
 	DisplayName string             `json:"displayName,omitempty"`
+	Publishes   bool               `json:"publishes,omitempty"`
 	Substages   []DeclaredSubstage `json:"substages,omitempty"`
 }
 
-// DeclaredSubstage is one substage by name.
 type DeclaredSubstage struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"displayName,omitempty"`
-	// Needs names the substages of the same stage this one waits on, for
-	// an engine that renders one job per substage and has to wire the
-	// order between them.
-	Needs []string `json:"needs,omitempty"`
-	// Uses names substages of earlier stages, as <stage>/<substage>, whose
-	// built artifacts this one reads, for an engine that brings back what
-	// a job before it kept. Absent means everything every earlier stage
-	// built.
-	Uses []string `json:"uses,omitempty"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"displayName,omitempty"`
+	Needs       []string `json:"needs,omitempty"`
+	Uses        []string `json:"uses,omitempty"`
 }
 
 // DeclaredRepo is one repository of the pipeline, by the directory name it

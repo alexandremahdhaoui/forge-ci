@@ -28,6 +28,10 @@ type engineIndex struct {
 	stateAlias string
 	stateURI   string
 	stateSpec  map[string]any
+
+	recordRoot   string
+	records      map[string]citypes.Run
+	withoutState bool
 }
 
 // newIndex reads the pipeline into lookups, and hands the state engine the

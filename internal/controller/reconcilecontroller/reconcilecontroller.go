@@ -546,63 +546,53 @@ type dependencyLockRecord struct {
 	Lockfile string `json:"lockfile"`
 }
 
-func (c *Controller) recordDependencyLocks(
-	ctx context.Context,
-	index engineIndex,
-	revision citypes.Revision,
-	root string,
-) error {
+func (c *Controller) dependencyLocks(index engineIndex, revision, root string) ([]dependencyLockRecord, error) {
 	if !stateDeclaresKind(index.stateSpec, KindDependencyLock) {
-		return nil
+		return nil, nil
 	}
 
 	manifestPath := filepath.Join(root, filepath.FromSlash(lockManifestPath))
 
 	exists, err := c.fs.Exists(manifestPath)
 	if err != nil {
-		return fmt.Errorf("reading the lock manifest: %w", err)
+		return nil, fmt.Errorf("reading the lock manifest: %w", err)
 	}
 
 	if !exists {
-		return nil
+		return nil, nil
 	}
 
 	raw, err := c.fs.ReadFile(manifestPath)
 	if err != nil {
-		return fmt.Errorf("reading the lock manifest: %w", err)
+		return nil, fmt.Errorf("reading the lock manifest: %w", err)
 	}
 
 	var manifest lockManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return fmt.Errorf("reading the lock manifest: %w", err)
+		return nil, fmt.Errorf("reading the lock manifest: %w", err)
 	}
+
+	locks := make([]dependencyLockRecord, 0, len(manifest.Locks))
 
 	for _, lock := range manifest.Locks {
 		content, err := c.fs.ReadFile(filepath.Join(root, filepath.FromSlash(lock.Path)))
 		if err != nil {
-			return fmt.Errorf("recording dependency lock %s: %w", lock.Path, err)
+			return nil, fmt.Errorf("recording dependency lock %s: %w", lock.Path, err)
 		}
 
 		sum := sha256.Sum256(content)
 		if got := hex.EncodeToString(sum[:]); got != lock.SHA256 {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"recording dependency lock %s: the file changed since the lock resolved it "+
 					"(manifest says %s, the file hashes to %s)", lock.Path, lock.SHA256, got)
 		}
 
-		err = c.putJSON(ctx, index, KindDependencyLock, revision.ID+"/"+lock.Path,
-			dependencyLockRecord{
-				Revision: revision.ID,
-				Path:     lock.Path,
-				SHA256:   lock.SHA256,
-				Lockfile: string(content),
-			})
-		if err != nil {
-			return err
-		}
+		locks = append(locks, dependencyLockRecord{
+			Revision: revision, Path: lock.Path, SHA256: lock.SHA256, Lockfile: string(content),
+		})
 	}
 
-	return nil
+	return locks, nil
 }
 
 func stateDeclaresKind(spec map[string]any, kind string) bool {
@@ -765,7 +755,11 @@ func (c *Controller) applySubstage(
 		}
 
 		if atHand {
-			return *existing, true, citypes.ArtifactOutput{}, nil
+			if index.recordRoot != "" {
+				err = c.writeRecord(index.recordRoot, record{Run: *existing})
+			}
+
+			return *existing, true, citypes.ArtifactOutput{}, err
 		}
 	}
 
@@ -796,12 +790,14 @@ func (c *Controller) applySubstage(
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: %w", stage.Name, sub.Name, err)
 	}
 
+	var locks []dependencyLockRecord
+
 	if out.Status == citypes.StatusPassed {
 		if err := c.putArtifacts(ctx, engine, revision.ID, root, out.Forge); err != nil {
 			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: keeping what it built: %w", stage.Name, sub.Name, err)
 		}
 
-		if err := c.recordDependencyLocks(ctx, index, revision, root); err != nil {
+		if locks, err = c.dependencyLocks(index, revision.ID, root); err != nil {
 			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf(
 				"stage %q substage %q: recording the closure it was proven with: %w",
 				stage.Name, sub.Name, err)
@@ -828,7 +824,7 @@ func (c *Controller) applySubstage(
 
 	run.Gates = gates
 
-	if err := c.putJSON(ctx, index, KindRun, key, run); err != nil {
+	if err := c.keepRecord(ctx, index, record{Run: run, DependencyLocks: locks}); err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 	}
 
@@ -914,7 +910,7 @@ func (c *Controller) reconcileResources(
 
 		if err := c.caller.Call(ctx, engine.Engine, ToolDeclare,
 			citypes.DeclareInput{
-				Spec: orEmpty(engine.Spec), Root: root, Stages: declaredStages(p), Repos: declaredRepos(p),
+				Spec: orEmpty(engine.Spec), Root: root, Stages: declaredStages(p, index), Repos: declaredRepos(p),
 			}, &declared); err != nil {
 			return nil, false, false, fmt.Errorf("asking engine %q what it needs: %w", engine.Alias, err)
 		}
@@ -986,20 +982,31 @@ func (c *Controller) reconcileResources(
 	return actions, changed, published, nil
 }
 
-func declaredStages(p config.Pipeline) []citypes.DeclaredStage {
+func declaredStages(p config.Pipeline, index engineIndex) []citypes.DeclaredStage {
 	out := make([]citypes.DeclaredStage, 0, len(p.Stages))
+
+	var earlier []string
 
 	for _, stage := range p.Stages {
 		subs := make([]citypes.DeclaredSubstage, 0, len(stage.Substages))
+		names := make([]string, 0, len(stage.Substages))
+
 		for _, sub := range stage.Substages {
+			uses := sub.Uses
+			if uses == nil {
+				uses = earlier
+			}
+
 			subs = append(subs, citypes.DeclaredSubstage{
-				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: sub.Uses,
+				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: uses,
 			})
+			names = append(names, stage.Name+"/"+sub.Name)
 		}
 
 		out = append(out, citypes.DeclaredStage{
-			Name: stage.Name, DisplayName: stage.DisplayName, Substages: subs,
+			Name: stage.Name, DisplayName: stage.DisplayName, Publishes: publishes(index, stage), Substages: subs,
 		})
+		earlier = append(earlier, names...)
 	}
 
 	return out
@@ -1099,6 +1106,10 @@ func (c *Controller) writeOwnership(
 }
 
 func (c *Controller) getRun(ctx context.Context, index engineIndex, key string) (*citypes.Run, error) {
+	if run, handedOver := index.records[key]; handedOver {
+		return &run, nil
+	}
+
 	var out citypes.StateGetOutput
 
 	if err := c.callState(ctx, index, ToolGet, citypes.StateGetInput{
