@@ -38,14 +38,6 @@ build:
           github.com/alexandremahdhaoui/forge-revision-spec spec/revision.v1.yaml
           .forge/spec-cache/revision
 
-  # Every engine generates its MCP surface. ci-state-git generates from
-  # forge-revision-spec's schema, the same file forge-factory reads, so the
-  # contract two tools share is the one the engine is built from. The rest
-  # generate from forge-ci-spec's engines.v1.yaml.
-  #
-  # No version is pinned here and one would be ignored. forge resolves its own
-  # engines at the version of the forge binary running, deliberately, so the
-  # engines always match the forge that calls them. Needs forge v0.44.2.
   - name: gen-ci-state-git
     src: ./cmd/ci-state-git
     engine: forge://forge-dev
@@ -121,7 +113,9 @@ build:
     engine: forge://generic-builder
     spec:
       command: go
-      args: ["run", "./cmd/docgen"]
+      args:
+        - run
+        - ./cmd/docgen
 
   - name: format-code
     src: .
@@ -131,112 +125,147 @@ build:
     src: ./cmd/forge-ci
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-local
     src: ./cmd/ci-manager-local
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-dryrun
     src: ./cmd/ci-manager-dryrun
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-github
     src: ./cmd/ci-manager-github
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-kubernetes
     src: ./cmd/ci-manager-kubernetes
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-talos
     src: ./cmd/ci-manager-talos
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-manager-terraform
     src: ./cmd/ci-manager-terraform
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-compute-github
     src: ./cmd/ci-compute-github
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-compute-local
     src: ./cmd/ci-compute-local
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-state-git
     src: ./cmd/ci-state-git
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-artifact-container
     src: ./cmd/ci-artifact-container
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-artifact-release
     src: ./cmd/ci-artifact-release
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-artifact-talos
     src: ./cmd/ci-artifact-talos
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-artifact-kubernetes
     src: ./cmd/ci-artifact-kubernetes
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-trigger-watch
     src: ./cmd/ci-trigger-watch
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-gate-manual
     src: ./cmd/ci-gate-manual
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
   - name: ci-promotion-all
     src: ./cmd/ci-promotion-all
     dest: ./build/bin
     engine: forge://go-build
-    platforms: [linux/amd64, linux/arm64]
+    platforms:
+      - linux/amd64
+      - linux/arm64
 
-# The CLI as a first class run target. Every toolchain runnable declares
-# forge-self-factory: the model has no exceptions.
 run:
   - name: forge-ci
     src: ./cmd/forge-ci
     factory: git@github.com:alexandremahdhaoui/forge-self-factory.git
 
 test:
+  - name: lint-license
+    runner: forge://license-lint
+
   - name: lint
     runner: forge://go-lint
 
@@ -244,115 +273,123 @@ test:
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/no-hardcoding.sh"]
+      args:
+        - hack/no-hardcoding.sh
 
-  # Generated code is committed and read straight from the repo, and nothing
-  # checked it against its source: the release gates on a -dirty revision, but
-  # that revision is measured before any stage runs, so what a build
-  # regenerates is invisible to it.
   - name: generated
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/generated-check.sh"]
+      args:
+        - hack/generated-check.sh
 
   - name: standalone
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/standalone.sh"]
+      args:
+        - hack/standalone.sh
 
   - name: engine-docs
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/engine-docs.sh"]
+      args:
+        - hack/engine-docs.sh
 
   - name: unwired
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/unwired.sh"]
+      args:
+        - hack/unwired.sh
 
   - name: one-version-authority
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/one-version-authority.sh"]
+      args:
+        - hack/one-version-authority.sh
 
   - name: architecture
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/architecture.sh"]
+      args:
+        - hack/architecture.sh
 
-  # Two adapters wrote git objects with no committer identity and shipped
-  # broken, one stage apart, because they shared no code. This gate is what
-  # makes a third one impossible.
   - name: git-identity
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/git-identity.sh"]
+      args:
+        - hack/git-identity.sh
 
-  # A field the wire carries and the handler forgets is a zero value at
-  # runtime, never a compile error. Both compute engines dropped the version
-  # this way and the whole v0.45.1 release shipped mis-stamped binaries.
   - name: wire-boundary
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/wire-boundary.sh"]
+      args:
+        - hack/wire-boundary.sh
 
   - name: docs
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/docs-check.sh"]
+      args:
+        - hack/docs-check.sh
 
   - name: unit
     runner: forge://go-test
 
-  # The same tests as somebody who cannot write to /. Root hides a test that
-  # names an absolute path and then creates it, which is how three defects
-  # left a sibling repo green here and red on a colleague's machine.
   - name: unit-nonroot
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/unit-nonroot.sh"]
+      args:
+        - hack/unit-nonroot.sh
 
   - name: integration
     runner: forge://go-test
     spec:
-      tags: [integration]
-      packages: [./test/integration/...]
+      tags:
+        - integration
+      packages:
+        - ./test/integration/...
 
   - name: conformance
     runner: forge://go-test
     spec:
-      tags: [conformance]
-      packages: [./test/conformance/...]
+      tags:
+        - conformance
+      packages:
+        - ./test/conformance/...
 
   - name: e2e
     runner: forge://go-test
     spec:
-      tags: [e2e]
-      packages: [./test/e2e/...]
+      tags:
+        - e2e
+      packages:
+        - ./test/e2e/...
       timeout: "15m"
 
   - name: live
     runner: forge://go-test
     spec:
-      tags: [live]
-      packages: [./test/live/...]
+      tags:
+        - live
+      packages:
+        - ./test/live/...
       timeout: "10m"
 
   - name: coverage
     runner: forge://generic-test-runner
     spec:
       command: sh
-      args: ["hack/coverage.sh", "90"]
+      args:
+        - hack/coverage.sh
+        - "90"
 
 factory:
   module: github.com/alexandremahdhaoui/forge-ci
