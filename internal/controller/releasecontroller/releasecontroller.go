@@ -25,11 +25,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
+	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 )
 
 var (
@@ -37,7 +39,8 @@ var (
 	ErrTag  = errors.New("a release needs the tag to publish")
 	ErrSHA  = errors.New("a release needs the commit its tag points at")
 
-	ErrSigned = errors.New("the pipeline signs the registry of engines for every release of this repository, so only the pipeline releases it")
+	ErrSigned     = errors.New("the pipeline signs the registry of engines for every release of this repository, so only the pipeline releases it")
+	ErrUndeclared = errors.New("nothing says whether the releases of this repository need a signature")
 )
 
 // Report is what the run did, in the two halves it can do independently.
@@ -64,18 +67,18 @@ func New(git gitadapter.Git, api githubadapter.API) *Controller {
 // re-run has to finish the job rather than refuse it. A tag already pointing
 // somewhere else is the one case that refuses, because moving it changes
 // what a consumer already pinned.
-func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string, signed []string) (Report, error) {
-	isRepo := func(other string) bool { return strings.EqualFold(strings.TrimSpace(repo), other) }
-
+func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (Report, error) {
 	switch {
-	case slices.ContainsFunc(signed, isRepo):
-		return Report{}, fmt.Errorf("publishing %s in %s: %w", tag, repo, ErrSigned)
 	case strings.TrimSpace(repo) == "":
 		return Report{}, ErrRepo
 	case strings.TrimSpace(tag) == "":
 		return Report{}, ErrTag
 	case strings.TrimSpace(sha) == "":
 		return Report{}, ErrSHA
+	}
+
+	if err := c.refuseASignedRelease(ctx, repo, sha); err != nil {
+		return Report{}, fmt.Errorf("publishing %s in %s: %w", tag, repo, err)
 	}
 
 	out := Report{}
@@ -145,4 +148,28 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string, si
 	out.Reason = "published"
 
 	return out, nil
+}
+
+func (c *Controller) refuseASignedRelease(ctx context.Context, repo, sha string) error {
+	declarations, err := c.api.FilesNamed(ctx, repo, sha, config.FileName)
+	if err != nil {
+		return fmt.Errorf("reading whether its releases need a signature: %w", err)
+	}
+
+	if len(declarations) == 0 {
+		return fmt.Errorf("%w: %s holds no %s at the commit %s", ErrUndeclared, repo, config.FileName, sha)
+	}
+
+	for _, path := range slices.Sorted(maps.Keys(declarations)) {
+		pipeline, err := config.Parse(declarations[path])
+		if err != nil {
+			return fmt.Errorf("reading whether its releases need a signature: %s at the commit %s: %w", path, sha, err)
+		}
+
+		if slices.ContainsFunc(pipeline.SignedReleases(), func(signed string) bool { return strings.EqualFold(signed, repo) }) {
+			return fmt.Errorf("%w: %s at the commit %s declares the signature", ErrSigned, path, sha)
+		}
+	}
+
+	return nil
 }

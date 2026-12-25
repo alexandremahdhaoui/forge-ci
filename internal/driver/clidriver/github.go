@@ -62,7 +62,6 @@ func (d *Driver) release(ctx context.Context, args []string) error {
 	tag := fs.String("tag", "", "the tag to publish")
 	sha := fs.String("sha", "", "the commit the tag points at")
 	dir := fs.String("dir", ".", "checkout the tag is written in")
-	path := fs.String("config", DefaultPath, "path to the forge-ci file that says which repo releases a signed registry")
 	creds := bindCredentials(fs)
 
 	if err := fs.Parse(args); err != nil {
@@ -74,12 +73,7 @@ func (d *Driver) release(ctx context.Context, args []string) error {
 		return err
 	}
 
-	p, err := Load(*path)
-	if err != nil {
-		return fmt.Errorf("reading which repo releases a signed registry: %w", err)
-	}
-
-	report, err := publisher.Publish(ctx, *dir, *repo, *tag, *sha, p.SignedReleases())
+	report, err := publisher.Publish(ctx, *dir, *repo, *tag, *sha)
 	if err != nil {
 		return err
 	}

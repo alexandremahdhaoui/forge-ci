@@ -92,10 +92,14 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 	_, err = workflowcontroller.ParseSpec(spec("whole", declared))
 	require.ErrorContains(t, err, "needs a command workflow and jobs: stage or jobs: substage")
 
-	_, err = workflowcontroller.ParseSpec(spec("stage", nil))
-	require.ErrorContains(t, err, `signature names the secret "SIGNING_KEY", and the list secrets does not declare it`)
+	another := []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
 
-	shared := spec("stage", []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}})
+	for _, secrets := range [][]any{nil, another} {
+		_, err = workflowcontroller.ParseSpec(spec("stage", secrets))
+		require.ErrorContains(t, err, `signature names the secret "SIGNING_KEY", and the list secrets does not declare it`)
+	}
+
+	shared := spec("stage", another)
 	workflow := shared["workflows"].([]any)[0].(map[string]any)
 	workflow["signature"] = map[string]any{"stage": "index", "secret": "TOKEN"}
 	_, err = workflowcontroller.ParseSpec(shared)

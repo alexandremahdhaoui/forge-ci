@@ -290,6 +290,15 @@ func TestAReleaseAfterASignedReleaseGoesOn(t *testing.T) {
 	releaseOfTheToolchain(t, registrytest.NewKey(t)).readsGitHub(draft, signed("v0.98.0"), releaseBefore).writesTheRegistry()
 }
 
+func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
+	draft := signed("v0.98.1")
+	draft.Draft = true
+
+	require.ErrorContains(t,
+		refuseAnUnsignedReleaseBefore(t.Context(), releaseOfTheToolchain(t).readsGitHub(draft, unsigned("v0.98.0"), releaseBefore).api, home),
+		"Write v0.98.0 to LastReleaseWithoutRegistry")
+}
+
 func TestAPublicReleaseNeverNamesAnEngineOfAPrivateRepository(t *testing.T) {
 	release := releaseOfTheToolchain(t, registrytest.NewKey(t))
 	release.api.EXPECT().IsPrivate(mock.Anything, "o/m").Return(true, nil).Once()

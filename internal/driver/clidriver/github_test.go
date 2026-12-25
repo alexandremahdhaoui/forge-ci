@@ -17,7 +17,6 @@ package clidriver_test
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
@@ -31,13 +30,11 @@ type fakeGitHub struct {
 	base     string
 
 	publishArgs []string
-	signed      []string
 	report      releasecontroller.Report
 }
 
-func (f *fakeGitHub) Publish(_ context.Context, dir, repo, tag, sha string, signed []string) (releasecontroller.Report, error) {
+func (f *fakeGitHub) Publish(_ context.Context, dir, repo, tag, sha string) (releasecontroller.Report, error) {
 	f.publishArgs = []string{dir, repo, tag, sha}
-	f.signed = signed
 
 	return f.report, nil
 }
@@ -50,70 +47,17 @@ func (f *fakeGitHub) wire() clidriver.GitHubFor {
 	}
 }
 
-const signingPipeline = `
-name: demo
-managers:
-  - alias: local
-    engine: forge://x/cmd/m
-engines:
-  - alias: st
-    type: state
-    engine: forge://x/cmd/s
-    manager: local
-  - alias: actions
-    type: compute
-    engine: forge://x/cmd/c
-    manager: local
-    spec:
-      repo: o/pipeline
-      workflows:
-        - name: ci
-          signature:
-            stage: index
-            secret: KEY
-  - alias: publish
-    type: artifact
-    engine: forge://x/cmd/r
-    manager: local
-    spec:
-      repo: o/signed
-state: st
-targets:
-  - alias: build
-    binary: forge
-stages:
-  - name: build
-    substages:
-      - name: default
-        engine: actions
-        targets:
-          - build
-  - name: index
-    substages:
-      - name: registry
-        engine: publish
-  - name: release
-    substages:
-      - name: default
-        engine: publish
-`
-
-func TestReleaseReadsFromThePipelineFileWhichRepoReleasesASignedRegistry(t *testing.T) {
+func TestReleaseReadsNoPipelineFileOfTheCurrentDirectory(t *testing.T) {
 	t.Parallel()
 
 	fake := &fakeGitHub{}
 
-	release := func(config string) error {
-		return clidriver.New(&bytes.Buffer{}, nil).WithGitHub(fake.wire()).
-			Run(context.Background(), []string{"release", "--repo", "o/r", "--tag", "v0.2.0", "--sha", "abc", "--config", config})
-	}
+	release := []string{"release", "--repo", "o/r", "--tag", "v0.2.0", "--sha", "abc"}
+	driver := clidriver.New(&bytes.Buffer{}, nil).WithGitHub(fake.wire())
 
-	require.NoError(t, release(write(t, signingPipeline)))
-	require.Equal(t, []string{"o/signed"}, fake.signed)
-
-	fake.publishArgs = nil
-	require.ErrorContains(t, release(filepath.Join(t.TempDir(), "absent.yaml")), "reading which repo releases a signed registry")
-	require.Nil(t, fake.publishArgs, "without the declaration nobody knows whether the repo needs a signature")
+	require.NoError(t, driver.Run(context.Background(), release))
+	require.Error(t, driver.Run(context.Background(), append(release, "--config", write(t, minimal))),
+		"only the released repository says whether its releases need a signature")
 }
 
 func TestReleasePassesEveryFlagThrough(t *testing.T) {
@@ -126,10 +70,8 @@ func TestReleasePassesEveryFlagThrough(t *testing.T) {
 		[]string{
 			"release", "--repo", "o/r", "--tag", "v0.2.0", "--sha", "abc",
 			"--dir", "a-repo", "--token-env", "A_TOKEN", "--api-base-url", "http://fake",
-			"--config", write(t, minimal),
 		})
 	require.NoError(t, err)
-	assert.Empty(t, fake.signed)
 
 	assert.Equal(t, []string{"a-repo", "o/r", "v0.2.0", "abc"}, fake.publishArgs)
 	assert.Contains(t, out.String(), "http://releases/1")

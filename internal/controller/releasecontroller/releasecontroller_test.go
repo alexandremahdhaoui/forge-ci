@@ -17,6 +17,7 @@ package releasecontroller_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
@@ -44,7 +45,7 @@ func TestItTagsAndPublishes(t *testing.T) {
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, nil).Once()
 	git.EXPECT().Tag(context.Background(), dir, tag, sha).Return(nil).Once()
 
-	api := githubadaptermock.NewMockAPI(t)
+	api := unsignedReleases(t)
 	api.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{}, false, nil).Once()
 	api.EXPECT().CreateDraftRelease(context.Background(), repo, tag).
@@ -52,7 +53,7 @@ func TestItTagsAndPublishes(t *testing.T) {
 	api.EXPECT().PublishRelease(context.Background(), repo, int64(7)).
 		Return(githubadapter.Release{HTMLURL: "http://releases/1"}, nil).Once()
 
-	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha, nil)
+	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha)
 	require.NoError(t, err)
 	assert.True(t, report.Tagged)
 	assert.True(t, report.Published)
@@ -69,7 +70,7 @@ func TestItPublishesATagThatAlreadyExists(t *testing.T) {
 	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return(sha, true, nil).Once()
 
-	api := githubadaptermock.NewMockAPI(t)
+	api := unsignedReleases(t)
 	api.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{}, false, nil).Once()
 	api.EXPECT().CreateDraftRelease(context.Background(), repo, tag).
@@ -77,7 +78,7 @@ func TestItPublishesATagThatAlreadyExists(t *testing.T) {
 	api.EXPECT().PublishRelease(context.Background(), repo, int64(7)).
 		Return(githubadapter.Release{HTMLURL: "http://releases/1"}, nil).Once()
 
-	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha, nil)
+	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha)
 	require.NoError(t, err)
 	assert.False(t, report.Tagged)
 	assert.True(t, report.Published)
@@ -95,11 +96,11 @@ func TestALocalOnlyTagIsFinishedNotRefused(t *testing.T) {
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, nil).Once()
 	git.EXPECT().Tag(context.Background(), dir, tag, sha).Return(nil).Once()
 
-	api := githubadaptermock.NewMockAPI(t)
+	api := unsignedReleases(t)
 	api.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{HTMLURL: "http://releases/1"}, true, nil).Once()
 
-	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha, nil)
+	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha)
 	require.NoError(t, err)
 	assert.True(t, report.Tagged)
 	assert.False(t, report.Published)
@@ -112,11 +113,11 @@ func TestItIsQuietWhenBothHalvesAlreadyExist(t *testing.T) {
 	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return(sha, true, nil).Once()
 
-	api := githubadaptermock.NewMockAPI(t)
+	api := unsignedReleases(t)
 	api.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{HTMLURL: "http://releases/1"}, true, nil).Once()
 
-	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha, nil)
+	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha)
 	require.NoError(t, err)
 	assert.False(t, report.Tagged)
 	assert.False(t, report.Published)
@@ -132,8 +133,8 @@ func TestItRefusesToRepointATag(t *testing.T) {
 	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("999999", true, nil).Once()
 
-	_, err := releasecontroller.New(git, githubadaptermock.NewMockAPI(t)).
-		Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err := releasecontroller.New(git, unsignedReleases(t)).
+		Publish(context.Background(), dir, repo, tag, sha)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "999999")
 	assert.Contains(t, err.Error(), sha)
@@ -150,8 +151,8 @@ func TestAnUnreadableRemoteIsNeverAbsent(t *testing.T) {
 	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, errBoom).Once()
 
-	_, err := releasecontroller.New(git, githubadaptermock.NewMockAPI(t)).
-		Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err := releasecontroller.New(git, unsignedReleases(t)).
+		Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 }
 
@@ -164,11 +165,11 @@ func TestACheckoutWithNoOriginStillTags(t *testing.T) {
 	git.EXPECT().HasRemote(context.Background(), dir).Return(false, nil).Once()
 	git.EXPECT().Tag(context.Background(), dir, tag, sha).Return(nil).Once()
 
-	api := githubadaptermock.NewMockAPI(t)
+	api := unsignedReleases(t)
 	api.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{HTMLURL: "http://releases/1"}, true, nil).Once()
 
-	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha, nil)
+	report, err := releasecontroller.New(git, api).Publish(context.Background(), dir, repo, tag, sha)
 	require.NoError(t, err)
 	assert.True(t, report.Tagged)
 }
@@ -176,27 +177,108 @@ func TestACheckoutWithNoOriginStillTags(t *testing.T) {
 func TestItRefusesWithoutARepoTagOrSHA(t *testing.T) {
 	t.Parallel()
 
-	c := releasecontroller.New(gitadaptermock.NewMockGit(t), githubadaptermock.NewMockAPI(t))
+	c := releasecontroller.New(gitadaptermock.NewMockGit(t), unsignedReleases(t))
 
-	_, err := c.Publish(context.Background(), dir, "  ", tag, sha, nil)
+	_, err := c.Publish(context.Background(), dir, "  ", tag, sha)
 	require.ErrorIs(t, err, releasecontroller.ErrRepo)
 
-	_, err = c.Publish(context.Background(), dir, repo, "  ", sha, nil)
+	_, err = c.Publish(context.Background(), dir, repo, "  ", sha)
 	require.ErrorIs(t, err, releasecontroller.ErrTag)
 
-	_, err = c.Publish(context.Background(), dir, repo, tag, "  ", nil)
+	_, err = c.Publish(context.Background(), dir, repo, tag, "  ")
 	require.ErrorIs(t, err, releasecontroller.ErrSHA)
 }
 
-func TestARepositoryWithASignedRegistryIsRefusedBeforeAnyWrite(t *testing.T) {
+func pipelineOf(released string) []byte {
+	return []byte(strings.ReplaceAll(`
+name: demo
+managers:
+  - alias: local
+    engine: forge://x/cmd/m
+engines:
+  - alias: st
+    type: state
+    engine: forge://x/cmd/s
+    manager: local
+  - alias: actions
+    type: compute
+    engine: forge://x/cmd/c
+    manager: local
+    spec:
+      repo: o/pipeline
+      workflows:
+        - name: ci
+          signature:
+            stage: index
+            secret: KEY
+  - alias: publish
+    type: artifact
+    engine: forge://x/cmd/r
+    manager: local
+    spec:
+      repo: RELEASED
+state: st
+targets:
+  - alias: build
+    binary: forge
+stages:
+  - name: build
+    substages:
+      - name: default
+        engine: actions
+        targets:
+          - build
+  - name: index
+    substages:
+      - name: registry
+        engine: publish
+  - name: release
+    substages:
+      - name: default
+        engine: publish
+`, "RELEASED", released))
+}
+
+func holding(t *testing.T, repo string, files map[string][]byte, err error) *githubadaptermock.MockAPI {
+	t.Helper()
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().FilesNamed(context.Background(), repo, sha, "forge-ci.yaml").Return(files, err).Maybe()
+
+	return api
+}
+
+func unsignedReleases(t *testing.T) *githubadaptermock.MockAPI {
+	t.Helper()
+
+	return holding(t, repo, map[string][]byte{"workspace/forge-ci.yaml": pipelineOf("o/another")}, nil)
+}
+
+func TestTheReleasedCommitSaysThatThePipelineSignsAndNothingGetsWritten(t *testing.T) {
 	t.Parallel()
 
-	c := releasecontroller.New(gitadaptermock.NewMockGit(t), githubadaptermock.NewMockAPI(t))
+	for _, spelled := range []string{repo, "O/R"} {
+		api := holding(t, spelled, map[string][]byte{
+			"example/forge-ci.yaml":   pipelineOf("o/another"),
+			"workspace/forge-ci.yaml": pipelineOf(repo),
+		}, nil)
 
-	for _, spelled := range []string{repo, "O/R", " o/r "} {
-		_, err := c.Publish(context.Background(), dir, spelled, tag, sha, []string{"o/other", repo})
-		require.ErrorIs(t, err, releasecontroller.ErrSigned, spelled)
-		require.ErrorContains(t, err, spelled)
+		_, err := releasecontroller.New(gitadaptermock.NewMockGit(t), api).Publish(context.Background(), dir, spelled, tag, sha)
+		require.ErrorIs(t, err, releasecontroller.ErrSigned)
+		require.ErrorContains(t, err, "workspace/forge-ci.yaml at the commit abc123 declares the signature")
+	}
+}
+
+func TestACommitWithoutAReadableDeclarationIsRefusedBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
+
+	for want, api := range map[string]*githubadaptermock.MockAPI{
+		"o/r holds no forge-ci.yaml at the commit abc123":  holding(t, repo, nil, nil),
+		"reading whether its releases need a signature":    holding(t, repo, nil, errBoom),
+		"workspace/forge-ci.yaml at the commit abc123: re": holding(t, repo, map[string][]byte{"workspace/forge-ci.yaml": []byte("nam: a")}, nil),
+	} {
+		_, err := releasecontroller.New(gitadaptermock.NewMockGit(t), api).Publish(context.Background(), dir, repo, tag, sha)
+		require.ErrorContains(t, err, want)
 	}
 }
 
@@ -206,8 +288,8 @@ func TestItReportsAFailureFromEitherHalf(t *testing.T) {
 	remoteless := gitadaptermock.NewMockGit(t)
 	remoteless.EXPECT().HasRemote(context.Background(), dir).Return(false, errBoom).Once()
 
-	_, err := releasecontroller.New(remoteless, githubadaptermock.NewMockAPI(t)).
-		Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err := releasecontroller.New(remoteless, unsignedReleases(t)).
+		Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 
 	tagging := gitadaptermock.NewMockGit(t)
@@ -215,31 +297,31 @@ func TestItReportsAFailureFromEitherHalf(t *testing.T) {
 	tagging.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, nil).Once()
 	tagging.EXPECT().Tag(context.Background(), dir, tag, sha).Return(errBoom).Once()
 
-	_, err = releasecontroller.New(tagging, githubadaptermock.NewMockAPI(t)).
-		Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err = releasecontroller.New(tagging, unsignedReleases(t)).
+		Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 
 	git := gitadaptermock.NewMockGit(t)
 	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return(sha, true, nil).Once()
 
-	reader := githubadaptermock.NewMockAPI(t)
+	reader := unsignedReleases(t)
 	reader.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{}, false, errBoom).Once()
 
-	_, err = releasecontroller.New(git, reader).Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err = releasecontroller.New(git, reader).Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 
 	git2 := gitadaptermock.NewMockGit(t)
 	git2.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
 	git2.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return(sha, true, nil).Once()
 
-	creator := githubadaptermock.NewMockAPI(t)
+	creator := unsignedReleases(t)
 	creator.EXPECT().ReleaseByTag(context.Background(), repo, tag).
 		Return(githubadapter.Release{}, false, nil).Once()
 	creator.EXPECT().CreateDraftRelease(context.Background(), repo, tag).
 		Return(githubadapter.Release{}, errBoom).Once()
 
-	_, err = releasecontroller.New(git2, creator).Publish(context.Background(), dir, repo, tag, sha, nil)
+	_, err = releasecontroller.New(git2, creator).Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 }

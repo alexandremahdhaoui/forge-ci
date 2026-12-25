@@ -66,6 +66,7 @@ type API interface {
 	Run(ctx context.Context, repo string, id int64) (RunInfo, error)
 	IsPrivate(ctx context.Context, repo string) (bool, error)
 	Releases(ctx context.Context, repo string) ([]Release, error)
+	FilesNamed(ctx context.Context, repo, commit, name string) (map[string][]byte, error)
 	// ReleaseByTag answers the release published under a tag, and whether
 	// the repo carries one. Absent is not an error.
 	ReleaseByTag(ctx context.Context, repo, tag string) (Release, bool, error)

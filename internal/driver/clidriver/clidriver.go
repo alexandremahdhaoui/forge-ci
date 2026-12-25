@@ -31,7 +31,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 )
 
-const DefaultPath = "forge-ci.yaml"
+const DefaultPath = config.FileName
 
 const EnvInApply = "FORGE_CI_IN_APPLY"
 
@@ -61,7 +61,7 @@ type Reconciler interface {
 // calls this rather than a CLI the image may not carry, so the idempotency
 // rule lives in a controller with a test instead of in a shell `if`.
 type Publisher interface {
-	Publish(ctx context.Context, dir, repo, tag, sha string, signed []string) (releasecontroller.Report, error)
+	Publish(ctx context.Context, dir, repo, tag, sha string) (releasecontroller.Report, error)
 }
 
 // GitHubFor builds the controller that reaches GitHub. It is a function

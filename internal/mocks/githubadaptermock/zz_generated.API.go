@@ -249,6 +249,86 @@ func (_c *MockAPI_EnableWorkflow_Call) RunAndReturn(run func(ctx context.Context
 	return _c
 }
 
+// FilesNamed provides a mock function for the type MockAPI
+func (_mock *MockAPI) FilesNamed(ctx context.Context, repo string, commit string, name string) (map[string][]byte, error) {
+	ret := _mock.Called(ctx, repo, commit, name)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FilesNamed")
+	}
+
+	var r0 map[string][]byte
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) (map[string][]byte, error)); ok {
+		return returnFunc(ctx, repo, commit, name)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) map[string][]byte); ok {
+		r0 = returnFunc(ctx, repo, commit, name)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[string][]byte)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string) error); ok {
+		r1 = returnFunc(ctx, repo, commit, name)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAPI_FilesNamed_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FilesNamed'
+type MockAPI_FilesNamed_Call struct {
+	*mock.Call
+}
+
+// FilesNamed is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - commit string
+//   - name string
+func (_e *MockAPI_Expecter) FilesNamed(ctx any, repo any, commit any, name any) *MockAPI_FilesNamed_Call {
+	return &MockAPI_FilesNamed_Call{Call: _e.mock.On("FilesNamed", ctx, repo, commit, name)}
+}
+
+func (_c *MockAPI_FilesNamed_Call) Run(run func(ctx context.Context, repo string, commit string, name string)) *MockAPI_FilesNamed_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPI_FilesNamed_Call) Return(stringToBytes map[string][]byte, err error) *MockAPI_FilesNamed_Call {
+	_c.Call.Return(stringToBytes, err)
+	return _c
+}
+
+func (_c *MockAPI_FilesNamed_Call) RunAndReturn(run func(ctx context.Context, repo string, commit string, name string) (map[string][]byte, error)) *MockAPI_FilesNamed_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // IsPrivate provides a mock function for the type MockAPI
 func (_mock *MockAPI) IsPrivate(ctx context.Context, repo string) (bool, error) {
 	ret := _mock.Called(ctx, repo)

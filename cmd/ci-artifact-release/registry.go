@@ -91,7 +91,7 @@ func refuseAnUnsignedReleaseBefore(ctx context.Context, api githubadapter.API, h
 }
 
 func isSigned(release githubadapter.Release) bool {
-	return slices.ContainsFunc(release.Assets, func(asset githubadapter.Asset) bool { return asset.Name == engineregistry.SignatureFile })
+	return !release.Draft && slices.ContainsFunc(release.Assets, func(asset githubadapter.Asset) bool { return asset.Name == engineregistry.SignatureFile })
 }
 
 func (r registry) signed(revision string, build func(createdAt string) ([]byte, error)) (index, signature []byte, err error) {

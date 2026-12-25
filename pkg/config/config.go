@@ -24,6 +24,8 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+const FileName = "forge-ci.yaml"
+
 type Port string
 
 const (
