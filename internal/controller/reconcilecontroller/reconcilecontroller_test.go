@@ -600,6 +600,7 @@ func TestAWorktreeFailureNamesTheRepo(t *testing.T) {
 
 func TestSubstagesRunAtTheSameTime(t *testing.T) {
 	f := newFakeEngines(t)
+	f.together = 4
 
 	subs := make([]config.Substage, 0, 4)
 	for _, name := range []string{"rust", "go", "python", "typescript"} {

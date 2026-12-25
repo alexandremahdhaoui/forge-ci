@@ -57,6 +57,8 @@ type fakeEngines struct {
 	live  int
 	peak  int
 
+	together int
+
 	published []citypes.ArtifactInput
 
 	restored []string
@@ -278,6 +280,17 @@ func (f *fakeEngines) enter() {
 	f.mu.Unlock()
 
 	time.Sleep(20 * time.Millisecond)
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && f.reached() < f.together; {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (f *fakeEngines) reached() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.peak
 }
 
 func (f *fakeEngines) leave() {

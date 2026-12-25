@@ -52,6 +52,7 @@ func TestASubstageRunsAfterWhatItNeeds(t *testing.T) {
 
 func TestSubstagesWithNoNeedsStillRunTogether(t *testing.T) {
 	f := newFakeEngines(t)
+	f.together = 3
 	p := pipeline(stage("test",
 		substage("unit", []string{"build"}),
 		substage("lint", []string{"build"}),
