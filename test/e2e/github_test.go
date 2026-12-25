@@ -63,7 +63,7 @@ func (f *ghFake) handle(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/actions/secrets/public-key"):
-		fmt.Fprintf(w, `{"key_id":"k1","key":"%s"}`, f.keyB64)
+		_, _ = fmt.Fprintf(w, `{"key_id":"k1","key":"%s"}`, f.keyB64)
 	case strings.Contains(r.URL.Path, "/actions/secrets/") && r.Method == http.MethodGet:
 		if !slices.Contains(f.secrets, filepath.Base(r.URL.Path)) {
 			w.WriteHeader(http.StatusNotFound)
@@ -71,7 +71,7 @@ func (f *ghFake) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		fmt.Fprintf(w, `{"name":"%s"}`, filepath.Base(r.URL.Path))
+		_, _ = fmt.Fprintf(w, `{"name":"%s"}`, filepath.Base(r.URL.Path))
 	case strings.Contains(r.URL.Path, "/actions/secrets/"):
 		f.secrets = append(f.secrets, filepath.Base(r.URL.Path))
 		w.WriteHeader(http.StatusCreated)
@@ -83,7 +83,7 @@ func (f *ghFake) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		fmt.Fprint(w, `{"state":"active"}`)
+		_, _ = fmt.Fprint(w, `{"state":"active"}`)
 	case strings.HasSuffix(r.URL.Path, "/enable"):
 		parts := strings.Split(r.URL.Path, "/")
 		f.enabled = append(f.enabled, parts[len(parts)-2])
@@ -97,9 +97,9 @@ func (f *ghFake) handle(w http.ResponseWriter, r *http.Request) {
 		f.marker = in.Inputs["marker"]
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/runs"):
-		fmt.Fprintf(w, `{"workflow_runs":[{"id":5,"display_title":"run %s","status":"completed","conclusion":"success","html_url":"http://fake/5"}]}`, f.marker)
+		_, _ = fmt.Fprintf(w, `{"workflow_runs":[{"id":5,"display_title":"run %s","status":"completed","conclusion":"success","html_url":"http://fake/5"}]}`, f.marker)
 	case strings.Contains(r.URL.Path, "/actions/runs/"):
-		fmt.Fprintf(w, `{"id":5,"display_title":"run %s","status":"completed","conclusion":"success","html_url":"http://fake/5"}`, f.marker)
+		_, _ = fmt.Fprintf(w, `{"id":5,"display_title":"run %s","status":"completed","conclusion":"success","html_url":"http://fake/5"}`, f.marker)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
