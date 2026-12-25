@@ -183,8 +183,10 @@ type StageSecret struct {
 
 func (s Spec) checkStageSecrets() error {
 	for _, w := range s.Workflows {
-		for _, given := range w.StageSecrets {
+		for i, given := range w.StageSecrets {
 			switch {
+			case given.Secret == w.Secret || slices.Contains(w.StageSecrets[:i], given):
+				return fmt.Errorf("workflow %q: the stage %q gets the secret %q twice", w.Name, given.Stage, given.Secret)
 			case w.Kind != KindCommand || s.Jobs == JobsWhole:
 				return fmt.Errorf("workflow %q: stageSecrets gives the secret %s only to the job of the stage %s, so it needs a command workflow and jobs: %s or jobs: %s",
 					w.Name, given.Secret, given.Stage, JobsPerStage, JobsPerSubstage)

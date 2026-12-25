@@ -41,12 +41,25 @@ type signing struct {
 }
 
 func signingOf(spec map[string]any, root string, repos map[string]string) (signing, error) {
-	variable, _ := spec["signingKeyEnv"].(string)
-	if variable == "" {
+	declared, isDeclared := spec[citypes.SigningKeyEnv]
+	if !isDeclared && "github.com/"+fmt.Sprint(spec["repo"]) == engineregistry.Toolchain {
+		return signing{}, fmt.Errorf("forge reads the registry of engines from %s, and spec.%s is missing, so nothing would sign the registry", spec["repo"], citypes.SigningKeyEnv)
+	}
+
+	if !isDeclared {
 		return signing{}, nil
 	}
 
-	key := citypes.SecretFromEnv(variable)
+	variable, _ := declared.(string)
+	if variable == "" {
+		return signing{}, fmt.Errorf("spec.%s must be the name of an environment variable, and not %v", citypes.SigningKeyEnv, declared)
+	}
+
+	key, err := citypes.TakeSecretFromEnv(variable)
+	if err != nil {
+		return signing{}, err
+	}
+
 	if key == "" {
 		return signing{}, fmt.Errorf("the variable %s is empty, so nothing can sign the registry of engines. "+
 			"Store the private key as the secret %s of the repository that releases", variable, variable)

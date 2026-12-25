@@ -108,7 +108,7 @@ func TestPlanUploadsOnlyWhatTravels(t *testing.T) {
 
 	assert.Equal(t, []artifactcontroller.Upload{
 		{Path: "/out/cli", Asset: "cli_linux_arm64", Name: "cli", OS: "linux", Arch: "arm64"},
-		{Path: "member/build/dist/rel_linux_amd64", Asset: "rel_linux_amd64", Name: "rel", OS: "linux", Arch: "amd64"},
+		{Repo: "member", Path: "member/build/dist/rel_linux_amd64", Asset: "rel_linux_amd64", Name: "rel", OS: "linux", Arch: "amd64"},
 	}, plan.Uploads,
 		"a binary with a platform uploads once under a composed name; nothing else travels")
 }

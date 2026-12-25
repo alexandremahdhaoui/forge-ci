@@ -72,11 +72,11 @@ repos:
     url: file://` + filepath.Join(root, "demo-repo") + `
 managers:
   - alias: local
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
     spec:
       statePath: ` + filepath.Join(root, "manager-local.json") + `
   - alias: kubernetes
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes"
     spec:
       statePath: ` + filepath.Join(root, "manager-kubernetes.json") + `
       storage: memory
@@ -85,21 +85,21 @@ managers:
 engines:
   - alias: here
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: local
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: local
     spec:
       path: ` + statePath + `
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: local
   - alias: cluster
     type: artifact
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes"
     manager: kubernetes
     spec:
       apiServer: ` + theAPIServer + `

@@ -64,31 +64,31 @@ repos:
     url: file://` + filepath.Join(root, "demo-repo") + `
 managers:
   - alias: local
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
     spec:
       statePath: ` + filepath.Join(root, "manager-local.json") + `
   - alias: talos
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-talos@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-talos"
     spec:
       statePath: ` + filepath.Join(root, "manager-talos.json") + `
 engines:
   - alias: here
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: local
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: local
     spec:
       path: ` + statePath + `
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: local
   - alias: machine
     type: artifact
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-talos@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-talos"
     manager: talos
     spec:
       clusterName: ` + theTalosCluster + `

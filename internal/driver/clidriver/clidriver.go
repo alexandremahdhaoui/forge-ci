@@ -74,11 +74,18 @@ type Driver struct {
 	out        io.Writer
 	reconciler Reconciler
 	github     GitHubFor
+	withhold   func(variable string) error
 	applying   bool
 }
 
 func New(out io.Writer, reconciler Reconciler) *Driver {
-	return &Driver{out: out, reconciler: reconciler}
+	return &Driver{out: out, reconciler: reconciler, withhold: func(string) error { return nil }}
+}
+
+func (d *Driver) WithholdingKeys(withhold func(variable string) error) *Driver {
+	d.withhold = withhold
+
+	return d
 }
 
 // WithGitHub wires the verb the generated release workflow calls. A build
@@ -226,6 +233,12 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 	p, err := Load(*path)
 	if err != nil {
 		return config.Pipeline{}, "", opts, err
+	}
+
+	for _, variable := range p.SigningKeys() {
+		if err := d.withhold(variable); err != nil {
+			return config.Pipeline{}, "", opts, fmt.Errorf("withholding the signing key: %w", err)
+		}
 	}
 
 	// The root is absolute from here on, whichever way it arrived. It

@@ -15,15 +15,18 @@
 package engineadapter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/enginestart"
 )
 
@@ -32,9 +35,11 @@ type Caller interface {
 }
 
 type MCPCaller struct {
-	resolve func(uri, version string) (enginestart.Program, error)
+	Resolve func(uri, version string) (enginestart.Program, error)
 	version string
 	stderr  io.Writer
+
+	withheld map[string]citypes.Secret
 }
 
 var _ Caller = (*MCPCaller)(nil)
@@ -44,17 +49,53 @@ func NewMCPCaller(version string, stderr io.Writer) *MCPCaller {
 		stderr = io.Discard
 	}
 
-	return &MCPCaller{resolve: enginestart.Resolve, version: version, stderr: stderr}
+	return &MCPCaller{Resolve: enginestart.Resolve, version: version, stderr: stderr, withheld: map[string]citypes.Secret{}}
+}
+
+func (c *MCPCaller) Withhold(variable string) error {
+	secret, err := citypes.TakeSecretFromEnv(variable)
+	if err == nil && secret != "" {
+		c.withheld[variable] = secret
+	}
+
+	return err
+}
+
+func (c *MCPCaller) environmentFor(arguments map[string]any) ([]string, error) {
+	text, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, err
+	}
+
+	environment := os.Environ()
+
+	for variable, secret := range c.withheld {
+		if bytes.Contains(text, []byte(strconv.Quote(variable))) {
+			environment = append(environment, variable+"="+string(secret))
+		}
+	}
+
+	return environment, nil
 }
 
 func (c *MCPCaller) Call(ctx context.Context, uri, tool string, in, out any) error {
-	program, err := c.resolve(uri, c.version)
+	program, err := c.Resolve(uri, c.version)
 	if err != nil {
 		return err
 	}
 
+	args2, err := toArguments(in)
+	if err != nil {
+		return fmt.Errorf("encoding arguments for %s %s: %w", uri, tool, err)
+	}
+
+	environment, err := c.environmentFor(args2)
+	if err != nil {
+		return fmt.Errorf("preparing the environment of %s: %w", uri, err)
+	}
+
 	cmd := exec.CommandContext(ctx, program.Path, append(program.Args, "--mcp")...)
-	cmd.Env = os.Environ()
+	cmd.Env = environment
 	cmd.Stderr = c.stderr
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "forge-ci", Version: c.version}, nil)
@@ -65,11 +106,6 @@ func (c *MCPCaller) Call(ctx context.Context, uri, tool string, in, out any) err
 	}
 
 	defer func() { _ = session.Close() }()
-
-	args2, err := toArguments(in)
-	if err != nil {
-		return fmt.Errorf("encoding arguments for %s %s: %w", uri, tool, err)
-	}
 
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args2})
 	if err != nil {

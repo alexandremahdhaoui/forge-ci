@@ -114,6 +114,17 @@ func TestAStageSecretNeedsItsDeclarationAndAJobPerStage(t *testing.T) {
 
 	_, err = workflowcontroller.ParseSpec(spec("stage", nil))
 	require.ErrorContains(t, err, `stageSecrets names the secret "SIGNING_KEY", and the list secrets does not declare it`)
+
+	twice := spec("stage", declared)
+	workflow := twice["workflows"].([]any)[0].(map[string]any)
+	workflow["stageSecrets"] = append(workflow["stageSecrets"].([]any), map[string]any{"stage": "release", "secret": "SIGNING_KEY"})
+	_, err = workflowcontroller.ParseSpec(twice)
+	require.ErrorContains(t, err, `the stage "release" gets the secret "SIGNING_KEY" twice`)
+
+	workflow["stageSecrets"] = []any{map[string]any{"stage": "release", "secret": "TOKEN"}}
+	twice["secrets"] = []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
+	_, err = workflowcontroller.ParseSpec(twice)
+	require.ErrorContains(t, err, `the stage "release" gets the secret "TOKEN" twice`)
 }
 
 func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {

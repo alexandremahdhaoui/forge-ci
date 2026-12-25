@@ -25,13 +25,14 @@ import (
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
+	"github.com/alexandremahdhaoui/forge/pkg/enginestart"
 	"github.com/stretchr/testify/require"
 )
 
 const (
 	vectorPath = "../../.forge/spec-cache/revision/cases.json"
 
-	stateEngine = "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.7"
+	stateEngine = "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
 )
 
 type op struct {
@@ -98,7 +99,11 @@ func load(t *testing.T) vectors {
 }
 
 func TestEveryStateEngineSatisfiesTheTransportContract(t *testing.T) {
+	program, err := exec.LookPath("ci-state-git")
+	require.NoError(t, err)
+
 	caller := engineadapter.NewMCPCaller("conformance", os.Stderr)
+	caller.Resolve = func(string, string) (enginestart.Program, error) { return enginestart.Program{Path: program}, nil }
 
 	for _, c := range load(t).Transport {
 		t.Run(c.Case, func(t *testing.T) {

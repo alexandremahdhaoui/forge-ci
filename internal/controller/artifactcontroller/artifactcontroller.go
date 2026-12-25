@@ -49,11 +49,8 @@ type Plan struct {
 	Uploads []Upload
 }
 
-// Upload is one built file the release carries, with the fields the
-// artifact record says about it. The asset name is composed here, from the
-// fields, and this is the one place forge-ci spells `name_os_arch`: nothing
-// parses it back out of a file name.
 type Upload struct {
+	Repo  string
 	Path  string
 	Asset string
 	Name  string
@@ -155,7 +152,7 @@ func (c *Controller) Plan(in citypes.ArtifactInput) (Plan, error) {
 		byAsset[asset] = path
 
 		plan.Uploads = append(plan.Uploads, Upload{
-			Path: path, Asset: asset, Name: artifact.Name, OS: artifact.OS, Arch: artifact.Arch,
+			Repo: repositoryOf(path), Path: path, Asset: asset, Name: artifact.Name, OS: artifact.OS, Arch: artifact.Arch,
 		})
 	}
 

@@ -17,6 +17,7 @@ package artifactcontroller
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,6 +30,12 @@ type UploadDigest struct {
 	Size   int64
 }
 
+func repositoryOf(pathInTheWorkspace string) string {
+	repository, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(pathInTheWorkspace)), "/")
+
+	return repository
+}
+
 func BuildIndex(
 	revision, createdAt string, release registrytypes.Release, files []UploadDigest, engines []registrytypes.Engine,
 ) ([]byte, error) {
@@ -37,8 +44,11 @@ func BuildIndex(
 	}
 
 	byName := map[string]registrytypes.Tool{}
+	repositories := map[string]string{}
 
 	for _, engine := range engines {
+		repositories[engine.Name] = repositoryOf(engine.Directory)
+
 		if other, dup := byName[engine.Name]; dup {
 			return nil, fmt.Errorf("two engines have the name %s: %s and %s. A short name has one engine", engine.Name, other.Address, engine.Address)
 		}
@@ -63,6 +73,11 @@ func BuildIndex(
 		if !ok {
 			tool = registrytypes.Tool{Name: file.Name, Platforms: map[string]registrytypes.Platform{}}
 			byName[file.Name] = tool
+		}
+
+		if repository, isEngine := repositories[file.Name]; isEngine && repository != file.Repo {
+			return nil, fmt.Errorf("the program %s comes from the repository %s, and the engine %s stands in %s. A program and an engine with one name need one repository",
+				file.Name, file.Repo, tool.Address, repository)
 		}
 
 		if _, dup := tool.Platforms[platform]; dup {

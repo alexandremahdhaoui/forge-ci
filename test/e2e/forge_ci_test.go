@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 
 	binDir = dir
 
-	build := exec.Command("go", "build", "-o", dir, "./cmd/...")
+	build := exec.Command("go", "build", "-ldflags", "-X main.Version=test", "-o", dir, "./cmd/...")
 	build.Dir = repoRoot()
 	build.Stderr = os.Stderr
 
@@ -119,29 +119,29 @@ repos:
     url: file://` + filepath.Join(root, "demo-repo") + `
 managers:
   - alias: local
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
     spec:
       statePath: ` + filepath.Join(root, "manager-local.json") + `
 engines:
   - alias: here
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: local
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: local
     spec:
       path: ` + statePath + `
   - alias: on-change
     type: trigger
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-trigger-watch@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-trigger-watch"
     manager: local
     spec:
       watch: ["` + filepath.Join(root, "demo-repo") + `"]
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: local
 state: ci-state
 triggers: [on-change]
@@ -365,7 +365,7 @@ func TestSwappingTheManagerIsRefusedEndToEnd(t *testing.T) {
 	raw, err := os.ReadFile(config)
 	require.NoError(t, err)
 
-	swapped := strings.Replace(string(raw), "cmd/ci-manager-local@v0.1.0", "cmd/ci-manager-dryrun@v0.1.0", 1)
+	swapped := strings.Replace(string(raw), "cmd/ci-manager-local", "cmd/ci-manager-dryrun", 1)
 	swapped = strings.Replace(swapped, "alias: local", "alias: dryrun", 1)
 	swapped = strings.ReplaceAll(swapped, "manager: local", "manager: dryrun")
 	require.NoError(t, os.WriteFile(config, []byte(swapped), 0o600))

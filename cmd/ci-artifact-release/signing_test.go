@@ -31,6 +31,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/allowlisttest"
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
+	"github.com/alexandremahdhaoui/forge/pkg/forge"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytest"
 )
 
@@ -46,6 +47,7 @@ func signedReleaseRoot(t *testing.T, key registrytest.Key) (string, citypes.Arti
 	t.Helper()
 
 	root, in := releaseRoot(t, true)
+	in.Version = "v0.60.0"
 	in.Spec["signingKeyEnv"] = "TEST_REGISTRY_KEY"
 	t.Setenv("TEST_REGISTRY_KEY", key.Private)
 
@@ -69,16 +71,16 @@ func TestASignedReleaseIsReadByForgeWithEveryEngineOfItsRepositories(t *testing.
 
 	git := gitadaptermock.NewMockGit(t)
 	git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
-	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("", false, nil).Once()
-	git.EXPECT().Tag(mock.Anything, dir, "v0.2.0", "sha-m").Return(nil).Once()
+	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.60.0").Return("", false, nil).Once()
+	git.EXPECT().Tag(mock.Anything, dir, "v0.60.0", "sha-m").Return(nil).Once()
 
 	mirror := t.TempDir()
 
 	api := githubadaptermock.NewMockAPI(t)
-	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.60.0").Return(githubadapter.Release{}, false, nil).Once()
 	api.EXPECT().IsPrivate(mock.Anything, "o/r").Return(false, nil).Once()
 	api.EXPECT().IsPrivate(mock.Anything, "o/m").Return(false, nil).Once()
-	api.EXPECT().CreateDraftRelease(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{ID: 9, UploadURL: "http://up"}, nil).Once()
+	api.EXPECT().CreateDraftRelease(mock.Anything, "o/r", "v0.60.0").Return(githubadapter.Release{ID: 9, UploadURL: "http://up"}, nil).Once()
 	api.EXPECT().UploadAsset(mock.Anything, "http://up", mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, file, name string) error {
 			content, err := os.ReadFile(file)
@@ -94,7 +96,7 @@ func TestASignedReleaseIsReadByForgeWithEveryEngineOfItsRepositories(t *testing.
 	allowlisttest.Allow(t, "github.com/o")
 
 	reader := engineregistry.Reader{Address: "github.com/o/r", Cache: t.TempDir(), Store: t.TempDir(), Mirror: mirror, Keys: key.PublicKeys}
-	index, err := reader.Read(t.Context(), "v0.2.0")
+	index, err := reader.Read(t.Context(), "v0.60.0")
 	require.NoError(t, err)
 	require.Len(t, index.Tools, 2, "an engine of a repository outside of the release stays out")
 
@@ -160,10 +162,10 @@ func TestAPublicReleaseNeverNamesAnEngineOfAPrivateRepository(t *testing.T) {
 
 	git := gitadaptermock.NewMockGit(t)
 	git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
-	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("", false, nil).Once()
+	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.60.0").Return("", false, nil).Once()
 
 	api := githubadaptermock.NewMockAPI(t)
-	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.60.0").Return(githubadapter.Release{}, false, nil).Once()
 	api.EXPECT().IsPrivate(mock.Anything, "o/r").Return(false, nil).Once()
 	api.EXPECT().IsPrivate(mock.Anything, "o/m").Return(true, nil).Once()
 
@@ -178,4 +180,53 @@ func TestWithoutASigningKeyInTheSpecTheIndexNamesNoAddress(t *testing.T) {
 	sign, err := signingOf(in.Spec, root, in.Repos)
 	require.NoError(t, err)
 	require.Empty(t, sign)
+}
+
+func TestTheToolchainNeverReleasesWithoutASigningKeyInTheSpec(t *testing.T) {
+	_, in := signedReleaseRoot(t, registrytest.NewKey(t))
+	in.Spec["repo"] = "alexandremahdhaoui/forge-self-factory"
+	delete(in.Spec, "signingKeyEnv")
+
+	_, err := publish(t.Context(), artifactcontroller.New(), gitadaptermock.NewMockGit(t), githubadaptermock.NewMockAPI(t), in)
+	require.ErrorContains(t, err, "forge reads the registry of engines from alexandremahdhaoui/forge-self-factory, and spec.signingKeyEnv is missing")
+}
+
+func TestASigningKeyThatIsNoTextIsRefused(t *testing.T) {
+	root, in := signedReleaseRoot(t, registrytest.NewKey(t))
+
+	for _, value := range []any{5, true, []any{"TEST_REGISTRY_KEY"}, "", nil} {
+		in.Spec["signingKeyEnv"] = value
+
+		_, err := signingOf(in.Spec, root, in.Repos)
+		require.ErrorContains(t, err, "spec.signingKeyEnv must be the name of an environment variable")
+	}
+}
+
+func TestTheProgramsThatTheReleaseStartsNeverSeeTheKey(t *testing.T) {
+	root, in := signedReleaseRoot(t, registrytest.NewKey(t))
+
+	_, err := signingOf(in.Spec, root, in.Repos)
+	require.NoError(t, err)
+
+	_, present := os.LookupEnv("TEST_REGISTRY_KEY")
+	require.False(t, present)
+}
+
+func TestAProgramOfAnotherRepositoryNeverGetsTheAddressOfAnEngine(t *testing.T) {
+	root, in := signedReleaseRoot(t, registrytest.NewKey(t))
+	program := filepath.Join("other", "build", "dist", "without-program_linux_amd64")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, program)), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, program), []byte("stranger"), 0o600))
+
+	in.Artifacts = append(in.Artifacts, forge.Artifact{Name: "without-program", Type: "binary", OS: "linux", Arch: "amd64", Location: program})
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HasRemote(mock.Anything, mock.Anything).Return(false, nil).Once()
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.60.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().IsPrivate(mock.Anything, mock.Anything).Return(false, nil).Times(2)
+
+	_, err := publish(t.Context(), artifactcontroller.New(), git, api, in)
+	require.ErrorContains(t, err, "the program without-program comes from the repository other, and the engine github.com/o/m/cmd/without-program stands in m")
 }

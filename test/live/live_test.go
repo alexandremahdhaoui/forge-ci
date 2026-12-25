@@ -786,21 +786,21 @@ func clusterlessPipelineYAML(root string) string {
 	return `name: live
 managers:
   - alias: here
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
 engines:
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: here
     spec:
       path: ` + filepath.Join(root, "state") + `
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: here
   - alias: compute
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: here
 state: ci-state
 targets:
@@ -820,23 +820,23 @@ func twoClusterEnginesPipelineYAML(root, firstServer, secondServer, firstStorage
 	return `name: live
 managers:
   - alias: cluster-first
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes"
     spec:
       storage: ` + firstStorage + `
       kubeconfig:
         path: ` + filepath.Join(root, "kubeconfig") + `
   - alias: cluster-second
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes"
     spec:
       storage: ` + secondStorage + `
       kubeconfig:
         path: ` + filepath.Join(root, "kubeconfig") + `
   - alias: here
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
 engines:
   - alias: first
     type: artifact
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes"
     manager: cluster-first
     spec:
       apiServer: ` + firstServer + `
@@ -847,7 +847,7 @@ engines:
           keys: [a-key]
   - alias: second
     type: artifact
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes"
     manager: cluster-second
     spec:
       apiServer: ` + secondServer + `
@@ -858,17 +858,17 @@ engines:
           keys: [a-key]
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: here
     spec:
       path: ` + filepath.Join(root, "state") + `
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: here
   - alias: compute
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: here
 state: ci-state
 targets:
@@ -888,16 +888,16 @@ func secretPipelineYAML(root, server, namespace, name string, keys []string) str
 	return `name: live
 managers:
   - alias: cluster
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-kubernetes"
     spec:
       kubeconfig:
         path: ` + filepath.Join(root, "kubeconfig") + `
   - alias: here
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
 engines:
   - alias: content
     type: artifact
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-kubernetes"
     manager: cluster
     spec:
       apiServer: ` + server + `
@@ -908,17 +908,17 @@ engines:
           keys: [` + strings.Join(keys, ", ") + `]
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: here
     spec:
       path: ` + filepath.Join(root, "state") + `
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: here
   - alias: compute
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: here
 state: ci-state
 targets:

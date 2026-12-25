@@ -93,7 +93,14 @@ func repoRoot() string {
 }
 
 func caller() *engineadapter.MCPCaller {
-	return engineadapter.NewMCPCaller("test", os.Stderr)
+	caller := engineadapter.NewMCPCaller("test", os.Stderr)
+	caller.Resolve = func(uri, _ string) (enginestart.Program, error) {
+		name, _, _ := strings.Cut(filepath.Base(uri), "@")
+
+		return enginestart.Program{Path: filepath.Join(binDir, name)}, nil
+	}
+
+	return caller
 }
 
 func TestAManagerRealizesADirectoryOverMCP(t *testing.T) {
@@ -216,7 +223,7 @@ func TestAnUnknownToolIsAnError(t *testing.T) {
 }
 
 func TestAnUnresolvableEngineIsAnError(t *testing.T) {
-	err := caller().Call(context.Background(), "https://example.com/engine", "x", nil, nil)
+	err := engineadapter.NewMCPCaller("test", os.Stderr).Call(context.Background(), "https://example.com/engine", "x", nil, nil)
 	require.ErrorIs(t, err, enginestart.ErrScheme)
 }
 

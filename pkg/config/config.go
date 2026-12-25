@@ -117,6 +117,18 @@ type Engine struct {
 	Spec    map[string]any `json:"spec,omitempty"`
 }
 
+func (p Pipeline) SigningKeys() []string {
+	var variables []string
+
+	for _, engine := range p.Engines {
+		if variable, ok := engine.Spec[citypes.SigningKeyEnv].(string); ok && variable != "" {
+			variables = append(variables, variable)
+		}
+	}
+
+	return variables
+}
+
 type Target struct {
 	Alias  string   `json:"alias"`
 	Binary string   `json:"binary"`

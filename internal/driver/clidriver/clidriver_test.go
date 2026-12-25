@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,24 @@ func blockedReport() reconcilecontroller.Report {
 	r.Stages[0].Runs[0].Message = "two tests failed"
 
 	return r
+}
+
+func TestEveryVerbWithholdsTheSigningKeyOfAnEngineBeforeItStartsAnything(t *testing.T) {
+	signing := strings.Replace(minimal, "cmd/c@v0.1.0\"\n", "cmd/c@v0.1.0\"\n    spec:\n      signingKeyEnv: REGISTRY_KEY\n", 1)
+
+	for _, verb := range []string{"validate", "bootstrap", "apply", "status", "poll", "graph"} {
+		var withheld []string
+
+		err := clidriver.New(io.Discard, clidrivermock.NewMockReconciler(t)).
+			WithholdingKeys(func(variable string) error {
+				withheld = append(withheld, variable)
+
+				return errors.New("stop here")
+			}).
+			Run(context.Background(), []string{verb, "--config", write(t, signing)})
+		require.ErrorContains(t, err, "stop here", verb)
+		require.Equal(t, []string{"REGISTRY_KEY"}, withheld, verb)
+	}
 }
 
 func TestValidateReportsTheShape(t *testing.T) {

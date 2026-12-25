@@ -112,22 +112,22 @@ repos:
     url: file://` + filepath.Join(root, "demo-repo") + `
 managers:
   - alias: local
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-local"
     spec:
       statePath: ` + filepath.Join(root, "manager-local.json") + `
   - alias: github
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-github@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-manager-github"
     spec:
       statePath: ` + filepath.Join(root, "manager-github.json") + `
       apiBaseURL: ` + fakeURL + `
 engines:
   - alias: here
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-local"
     manager: local
   - alias: gh-actions
     type: compute
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-github@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-compute-github"
     manager: github
     spec:
       repo: acme/demo-repo
@@ -148,13 +148,13 @@ engines:
         pollIntervalSeconds: 1
   - alias: ci-state
     type: state
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git"
     manager: local
     spec:
       path: ` + statePath + `
   - alias: on-change
     type: trigger
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-trigger-watch@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-trigger-watch"
     manager: github
     spec:
       watch: ["` + filepath.Join(root, "demo-repo") + `"]
@@ -165,7 +165,7 @@ engines:
         secret: FORGE_CI_DISPATCH_TOKEN
   - alias: all-pass
     type: promotion
-    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all@v0.1.0"
+    engine: "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-promotion-all"
     manager: local
 state: ci-state
 triggers: [on-change]
