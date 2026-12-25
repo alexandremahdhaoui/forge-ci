@@ -31,6 +31,8 @@ const (
 
 	listWhatThisJobBuilt = "find " + artifactDir + " -type f -newer " + packMark + ` -printf '%P\0' > ` + packList
 
+	showFreeSpace = "df -h /tmp ."
+
 	homeOfTheBuild = "/tmp/home-of-the-build"
 	asNobody       = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
 )
@@ -87,9 +89,15 @@ func writeUnprivilegedUser(b *strings.Builder) {
 	fmt.Fprintf(b, `
       - name: Prepare an unprivileged user for the build
         run: |
-          cp -a "$HOME" %[1]s
+          %[2]s
+          mkdir %[1]s
+          if [ -d "$HOME/.cache" ]; then
+            mv "$HOME/.cache" %[1]s/
+          fi
+          cp -a "$HOME/." %[1]s
           chown -R 65534:65534 %[1]s .
-`, homeOfTheBuild)
+          %[2]s
+`, homeOfTheBuild, showFreeSpace)
 }
 
 func writeAsNobody(b *strings.Builder, script string) {
@@ -104,7 +112,7 @@ func writeSignedPack(b *strings.Builder, spec Spec, j job) {
       - name: Pack what this job built
         run: |
 `)
-	writeAsNobody(b, listWhatThisJobBuilt+"\nmkdir -p "+carriedDir+"\n"+packListedFiles(spec, j))
+	writeAsNobody(b, strings.Join([]string{showFreeSpace, listWhatThisJobBuilt, "mkdir -p " + carriedDir, packListedFiles(spec, j), showFreeSpace}, "\n"))
 }
 
 func packListedFiles(spec Spec, j job) string {
