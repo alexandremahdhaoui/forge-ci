@@ -16,9 +16,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,7 +74,7 @@ func releaseOfTheToolchain(t *testing.T, keys ...registrytest.Key) toolchainRele
 	}
 
 	previous := publicKeysOfForge
-	publicKeysOfForge = func() ([]ed25519.PublicKey, error) { return engineregistry.ParsePublicKeys([]byte(known)) }
+	publicKeysOfForge = func() (engineregistry.Keys, error) { return engineregistry.ParsePublicKeys([]byte(known)) }
 	t.Cleanup(func() { publicKeysOfForge = previous })
 
 	return toolchainRelease{t: t, root: root, in: in, git: gitadaptermock.NewMockGit(t), api: githubadaptermock.NewMockAPI(t)}
@@ -116,10 +113,9 @@ func sign(t *testing.T, file string, key registrytest.Key) {
 	index, err := os.ReadFile(file)
 	require.NoError(t, err)
 
-	block, _ := pem.Decode([]byte(key.Private))
-	private, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(file+".sig", ed25519.Sign(private.(ed25519.PrivateKey), index), 0o600))
+	for name, signature := range key.Sign(t, index) {
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(file), name), signature, 0o600))
+	}
 }
 
 var releaseBefore = unsigned(engineregistry.LastReleaseWithoutRegistry)
@@ -132,8 +128,21 @@ func signed(tag string) githubadapter.Release {
 	return githubadapter.Release{TagName: tag, Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}
 }
 
+func signedTwice(tag string) githubadapter.Release {
+	release := signed(tag)
+	release.Assets = append(release.Assets, githubadapter.Asset{Name: "index.json.mldsa65.sig"})
+
+	return release
+}
+
 func TestAReleaseOfTheToolchainWritesTheRegistryThenPublishesItWithItsSignature(t *testing.T) {
-	key := registrytest.NewKey(t)
+	t.Run("one key", func(t *testing.T) { publishesTheSignedRegistry(t, registrytest.NewKey(t), 3) })
+	t.Run("a key of each kind", func(t *testing.T) { publishesTheSignedRegistry(t, registrytest.NewKeyPair(t), 4) })
+}
+
+func publishesTheSignedRegistry(t *testing.T, key registrytest.Key, uploads int) {
+	t.Helper()
+
 	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
 	sign(t, release.writesTheRegistry(), key)
 
@@ -146,7 +155,7 @@ func TestAReleaseOfTheToolchainWritesTheRegistryThenPublishesItWithItsSignature(
 			require.NoError(t, err)
 
 			return os.WriteFile(filepath.Join(mirror, name), content, 0o600)
-		}).Times(3)
+		}).Times(uploads)
 	release.api.EXPECT().PublishRelease(mock.Anything, home, int64(9)).Return(githubadapter.Release{ID: 9}, nil).Once()
 
 	out, err := release.publish()
@@ -178,19 +187,37 @@ func TestAReleaseOfTheToolchainWritesTheRegistryThenPublishesItWithItsSignature(
 }
 
 func TestASignatureThatProvesNothingPublishesNothing(t *testing.T) {
-	newest, old := registrytest.NewKey(t), registrytest.NewKey(t)
+	newest, old := registrytest.NewKeyPair(t), registrytest.NewKeyPair(t)
+
+	signBothButTake := func(file string, from registrytest.Key) func(t *testing.T, _, registry string) {
+		return func(t *testing.T, _, registry string) {
+			sign(t, registry, newest)
+
+			index, err := os.ReadFile(registry)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(registry), file), from.Sign(t, index)[file], 0o600))
+		}
+	}
 
 	for name, broken := range map[string]struct {
 		change func(t *testing.T, root, registry string)
 		want   string
 	}{
 		"a wrong key": {
-			change: func(t *testing.T, _, registry string) { sign(t, registry, registrytest.NewKey(t)) },
-			want:   "The private key in the secret fits no public key in pkg/engineregistry/public-keys.pem of forge",
+			change: signBothButTake(engineregistry.SignatureFile, registrytest.NewKeyPair(t)),
+			want:   "its signature index.json.sig is wrong. The private key in the secret fits no public key in pkg/engineregistry/public-keys.pem of forge",
+		},
+		"a wrong ML-DSA-65 key": {
+			change: signBothButTake(engineregistry.SignatureFileMLDSA65, registrytest.NewKeyPair(t)),
+			want:   "its signature index.json.mldsa65.sig is wrong. The private key in the secret fits no public key",
 		},
 		"an old key": {
-			change: func(t *testing.T, _, registry string) { sign(t, registry, old) },
-			want:   "an old key signed the registry. The newest public key stands first",
+			change: signBothButTake(engineregistry.SignatureFile, old),
+			want:   "an old key signed the registry: nothing proves the content of the registry, because its signature index.json.sig is wrong",
+		},
+		"an old ML-DSA-65 key": {
+			change: signBothButTake(engineregistry.SignatureFileMLDSA65, old),
+			want:   "an old key signed the registry: nothing proves the content of the registry, because its signature index.json.mldsa65.sig is wrong",
 		},
 		"a program that changed after the signature": {
 			change: func(t *testing.T, root, registry string) {
@@ -210,8 +237,45 @@ func TestASignatureThatProvesNothingPublishesNothing(t *testing.T) {
 	}
 }
 
+func TestARegistryWithoutItsSecondSignatureWaitsAndNamesBothFiles(t *testing.T) {
+	key := registrytest.NewKeyPair(t)
+	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
+	registry := release.writesTheRegistry()
+	sign(t, registry, key)
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(registry), engineregistry.SignatureFileMLDSA65)))
+
+	out, err := release.publish()
+	require.NoError(t, err)
+	require.False(t, out.Published)
+	require.Contains(t, out.Reason, "This release needs index.json.sig and index.json.mldsa65.sig beside it")
+}
+
+func TestAReleaseUpToTheLastOneWithOneSignatureNeedsNoSecondSignature(t *testing.T) {
+	key := registrytest.NewKeyPair(t)
+
+	for last, want := range map[string]string{
+		engineregistry.LastReleaseWithOneSignature: "",
+		"v0.98.0": "the release v0.98.0 has no file index.json.mldsa65.sig, and forge refuses the engines of every release after " +
+			engineregistry.LastReleaseWithOneSignature + " without it. Write v0.98.0 to LastReleaseWithOneSignature in pkg/engineregistry/keys.go of forge",
+	} {
+		t.Run(last, func(t *testing.T) {
+			_, err := releaseOfTheToolchain(t, key).readsGitHub(signed(last), releaseBefore).publish()
+			if want == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorContains(t, err, want)
+		})
+	}
+
+	_, err := releaseOfTheToolchain(t, key).readsGitHub(signed("v0.98.0"), signedTwice("v0.97.0"), releaseBefore).publish()
+	require.ErrorContains(t, err, "Delete the release v0.98.0 on GitHub")
+}
+
 func TestASignedRegistryOfAnotherRevisionGetsReplacedAndNeverPublished(t *testing.T) {
-	key := registrytest.NewKey(t)
+	key := registrytest.NewKeyPair(t)
 	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
 	registry := release.writesTheRegistry()
 	sign(t, registry, key)
@@ -219,6 +283,7 @@ func TestASignedRegistryOfAnotherRevisionGetsReplacedAndNeverPublished(t *testin
 	release.in.Revision = "another"
 	release.writesTheRegistry()
 	require.NoFileExists(t, registry+".sig")
+	require.NoFileExists(t, registry+".mldsa65.sig")
 }
 
 func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
@@ -252,7 +317,9 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 		},
 		"forge knows no key at all": {
 			change: func(*testing.T, *toolchainRelease) {
-				publicKeysOfForge = func() ([]ed25519.PublicKey, error) { return nil, engineregistry.ErrNoKey }
+				publicKeysOfForge = func() (engineregistry.Keys, error) {
+					return engineregistry.Keys{}, engineregistry.ErrNoKey
+				}
 			},
 			want: "Add the public key to pkg/engineregistry/public-keys.pem of forge",
 		},
@@ -295,7 +362,7 @@ func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
 	draft.Draft = true
 
 	require.ErrorContains(t,
-		refuseAnUnsignedReleaseBefore(t.Context(), releaseOfTheToolchain(t).readsGitHub(draft, unsigned("v0.98.0"), releaseBefore).api, home),
+		refuseAnUnsignedReleaseBefore(t.Context(), releaseOfTheToolchain(t).readsGitHub(draft, unsigned("v0.98.0"), releaseBefore).api, home, registrytest.NewKey(t).PublicKeys),
 		"Write v0.98.0 to LastReleaseWithoutRegistry")
 }
 

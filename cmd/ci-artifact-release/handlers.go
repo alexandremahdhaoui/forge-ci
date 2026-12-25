@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
@@ -269,25 +270,26 @@ func publish(
 
 	if isToolchain(home) {
 		if err := errors.Join(
-			refuseAnUnsignedReleaseBefore(ctx, api, home),
+			refuseAnUnsignedReleaseBefore(ctx, api, home, engines.known),
 			refusePrivateRepositories(ctx, api, home, engines.engines),
 		); err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 
-		signed, signature, err := engines.signed(in.Revision, build)
+		signed, err := engines.signed(in.Revision, build)
 		if err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 
-		if signature == nil {
+		if signed == nil {
 			out.Index = string(index)
-			out.Reason = "the registry of engines waits for its signature in " + engines.file
+			out.Reason = fmt.Sprintf("the registry of engines waits for its signature in %s. This release needs %s beside it",
+				engines.file, strings.Join(engines.known.SignatureFiles(), " and "))
 
 			return out, engines.write(index)
 		}
 
-		files = map[string][]byte{engineregistry.IndexFile: signed, engineregistry.SignatureFile: signature}
+		files = signed
 	}
 
 	out.Index = string(files[engineregistry.IndexFile])

@@ -17,7 +17,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +39,7 @@ var publicKeysOfForge = engineregistry.PublicKeys
 
 type registry struct {
 	file    string
-	known   []ed25519.PublicKey
+	known   engineregistry.Keys
 	engines []registrytypes.Engine
 }
 
@@ -61,89 +60,117 @@ func registryOf(root, version string, repos map[string]string) (registry, error)
 		return os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 	})
 
-	return registry{file: filepath.Join(root, filepath.FromSlash(citypes.RegistryFile)), known: known, engines: engines}, err
+	return registry{file: filepath.Join(root, filepath.FromSlash(citypes.RegistryFile)), known: known.For(version), engines: engines}, err
 }
 
-func refuseAnUnsignedReleaseBefore(ctx context.Context, api githubadapter.API, home string) error {
+type signatureRule struct{ file, lastWithout, source string }
+
+var signatureRules = []signatureRule{
+	{engineregistry.SignatureFile, engineregistry.LastReleaseWithoutRegistry, "LastReleaseWithoutRegistry in pkg/engineregistry/reader.go"},
+	{engineregistry.SignatureFileMLDSA65, engineregistry.LastReleaseWithOneSignature, "LastReleaseWithOneSignature in pkg/engineregistry/keys.go"},
+}
+
+func refuseAnUnsignedReleaseBefore(ctx context.Context, api githubadapter.API, home string, known engineregistry.Keys) error {
 	releases, err := api.Releases(ctx, home)
 	if err != nil {
 		return err
 	}
 
-	isUnsigned := func(release githubadapter.Release) bool {
-		return !release.Draft && engineregistry.HasRegistry(release.TagName) && !isSigned(release)
+	for _, rule := range signatureRules {
+		if err := rule.refuseAReleaseWithout(releases, known); err != nil {
+			return err
+		}
 	}
 
-	at := slices.IndexFunc(releases, isUnsigned)
+	return nil
+}
+
+func (s signatureRule) refuseAReleaseWithout(releases []githubadapter.Release, known engineregistry.Keys) error {
+	at := slices.IndexFunc(releases, func(release githubadapter.Release) bool {
+		return !release.Draft && engineregistry.HasRegistry(release.TagName) &&
+			slices.Contains(known.For(release.TagName).SignatureFiles(), s.file) && !s.isSigned(release)
+	})
 	if at < 0 {
 		return nil
 	}
 
 	unsigned := releases[at].TagName
-	repair := fmt.Sprintf("Write %s to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge", unsigned)
+	repair := fmt.Sprintf("Write %s to %s of forge", unsigned, s.source)
 
-	if slices.ContainsFunc(releases, isSigned) {
+	if slices.ContainsFunc(releases, s.isSigned) {
 		repair = fmt.Sprintf("Delete the release %s on GitHub, because a signed release exists already and must keep its registry", unsigned)
 	}
 
 	return fmt.Errorf("the release %s has no file %s, and forge refuses the engines of every release after %s without it. %s",
-		unsigned, engineregistry.SignatureFile, engineregistry.LastReleaseWithoutRegistry, repair)
+		unsigned, s.file, s.lastWithout, repair)
 }
 
-func isSigned(release githubadapter.Release) bool {
-	return !release.Draft && slices.ContainsFunc(release.Assets, func(asset githubadapter.Asset) bool { return asset.Name == engineregistry.SignatureFile })
+func (s signatureRule) isSigned(release githubadapter.Release) bool {
+	return !release.Draft && slices.ContainsFunc(release.Assets, func(asset githubadapter.Asset) bool { return asset.Name == s.file })
 }
 
-func (r registry) signed(revision string, build func(createdAt string) ([]byte, error)) (index, signature []byte, err error) {
-	index, errOfIndex := os.ReadFile(r.file)
-	signature, errOfSignature := os.ReadFile(r.file + ".sig")
+func (r registry) fileOf(name string) string { return filepath.Join(filepath.Dir(r.file), name) }
 
-	if err := errors.Join(errOfIndex, errOfSignature); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, nil
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("reading the signed registry: %w", err)
+func (r registry) signed(revision string, build func(createdAt string) ([]byte, error)) (map[string][]byte, error) {
+	files := map[string][]byte{}
+
+	for _, name := range append(r.known.SignatureFiles(), engineregistry.IndexFile) {
+		content, err := os.ReadFile(r.fileOf(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("reading the signed registry: %w", err)
+		}
+
+		files[name] = content
 	}
 
-	if err := r.check(index, signature); err != nil {
-		return nil, nil, err
+	index := files[engineregistry.IndexFile]
+
+	if err := r.check(index, files); err != nil {
+		return nil, err
 	}
 
 	var written registrytypes.Index
 	if err := json.Unmarshal(index, &written); err != nil {
-		return nil, nil, fmt.Errorf("parsing the signed registry: %w", err)
+		return nil, fmt.Errorf("parsing the signed registry: %w", err)
 	}
 
 	if written.Revision != revision {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	expected, err := build(written.CreatedAt)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if !bytes.Equal(expected, index) {
-		return nil, nil, fmt.Errorf("the signed registry %s does not name exactly the programs and the engines of this release, so somebody changed one of them after the signature", r.file)
+		return nil, fmt.Errorf("the signed registry %s does not name exactly the programs and the engines of this release, so somebody changed one of them after the signature", r.file)
 	}
 
-	return index, signature, nil
+	return files, nil
 }
 
-func (r registry) check(index, signature []byte) error {
-	if _, err := engineregistry.Open(index, signature, r.known); err != nil {
+func (r registry) check(index []byte, signatures map[string][]byte) error {
+	if _, err := engineregistry.Open(index, signatures, r.known); err != nil {
 		return fmt.Errorf("%w. The private key in the secret fits no public key in pkg/engineregistry/public-keys.pem of forge", err)
 	}
 
-	if _, err := engineregistry.Open(index, signature, r.known[:1]); err != nil {
-		return errors.New("an old key signed the registry. The newest public key stands first in pkg/engineregistry/public-keys.pem of forge, and the secret must hold its private key")
+	if _, err := engineregistry.Open(index, signatures, r.known.Newest()); err != nil {
+		return fmt.Errorf("an old key signed the registry: %w. The newest public key of each kind stands first in pkg/engineregistry/public-keys.pem of forge, and the secret must hold its private key", err)
 	}
 
 	return nil
 }
 
 func (r registry) write(index []byte) error {
-	if err := os.RemoveAll(r.file + ".sig"); err != nil {
-		return fmt.Errorf("removing the signature of another registry: %w", err)
+	for _, rule := range signatureRules {
+		if err := os.RemoveAll(r.fileOf(rule.file)); err != nil {
+			return fmt.Errorf("removing the signature of another registry: %w", err)
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(r.file), 0o750); err != nil {
