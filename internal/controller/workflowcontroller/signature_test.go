@@ -15,11 +15,16 @@
 package workflowcontroller_test
 
 import (
+	"archive/tar"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -253,6 +258,79 @@ func TestAMissingOrBrokenKeyFailsWithItsNameAndNeverAppearsInTheLog(t *testing.T
 		require.Error(t, err)
 		require.Contains(t, output, want)
 		require.NotContains(t, output, "U0VDUkVU")
+	}
+}
+
+func (j buildJob) runs(step renderedStep) {
+	j.t.Helper()
+
+	script := regexp.MustCompile(`(?m)^setpriv .* sh -e <<'COMMAND'$`).ReplaceAllString(step.Run, "sh -e <<'COMMAND'")
+	cmd := exec.Command("/bin/sh", "-e", "-c", script)
+	cmd.Dir = j.directory
+	cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+filepath.Join(j.directory, "output"))
+
+	output, err := cmd.CombinedOutput()
+	require.NoError(j.t, err, string(output))
+}
+
+func (j buildJob) packed(archive string) []string {
+	j.t.Helper()
+
+	file, err := os.Open(filepath.Join(j.directory, ".forge-ci/carried", archive))
+	require.NoError(j.t, err)
+
+	defer func() { _ = file.Close() }()
+
+	var names []string
+
+	reader := tar.NewReader(file)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return names
+		}
+
+		require.NoError(j.t, err)
+
+		names = append(names, header.Name)
+	}
+}
+
+func TestAFileNameOfTheBuildIsNeverAnOptionOfTar(t *testing.T) {
+	t.Parallel()
+
+	jobs := renderedJobs(t, signedSpec())
+	at := func(date time.Time, job buildJob, name string) {
+		job.writes(".forge-ci/artifacts/"+name, "x")
+		require.NoError(t, os.Chtimes(filepath.Join(job.directory, ".forge-ci/artifacts", name), date, date))
+	}
+	step := func(id, name string) renderedStep {
+		_, found := jobs[id].step(t, name)
+
+		return found
+	}
+
+	for _, id := range []string{"check", "build"} {
+		job := buildJob{t: t, directory: t.TempDir()}
+		job.writes("token", "SECRET")
+		job.runs(step(id, "Mark what was here before this job ran"))
+
+		option := "--add-file=" + filepath.Join(job.directory, "token")
+		twoLines := "two\n" + option
+		at(time.Now().Add(time.Hour), job, option)
+		at(time.Now().Add(time.Hour), job, twoLines)
+		job.runs(step(id, "Pack what this job built"))
+		require.ElementsMatch(t, []string{option, twoLines}, job.packed("built-"+id+".tar"), id)
+
+		if id == "check" {
+			continue
+		}
+
+		job.runs(step("publish", "Unpack it"))
+		job.runs(step("publish", "Mark what was here before this job ran"))
+		at(time.Now().Add(time.Hour), job, "new")
+		job.runs(step("publish", "Pack what this job built"))
+		require.Equal(t, []string{"new"}, job.packed("built-publish.tar"))
 	}
 }
 

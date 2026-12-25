@@ -144,10 +144,10 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 		"name: built-${{ github.run_id }}-publish\n",
 		"pattern: built-${{ github.run_id }}-build\n          merge-multiple: true\n",
 		"path: .forge-ci/carried\n",
-		"find .forge-ci/artifacts -type f -newer .forge-ci/pack-mark -printf '%P\\n' > .forge-ci/pack-list",
-		"tar -czf .forge-ci/carried/built-build.tar.gz -C .forge-ci/artifacts -T .forge-ci/pack-list",
+		"find .forge-ci/artifacts -type f -newer .forge-ci/pack-mark -printf '%P\\0' > .forge-ci/pack-list",
+		"tar -czf .forge-ci/carried/built-build.tar.gz -C .forge-ci/artifacts --null --verbatim-files-from -T .forge-ci/pack-list",
 		"if: steps.pack.outputs.packed == 'true'\n        uses: actions/upload-artifact@v7",
-		"tar -xzf \"$f\" -C .forge-ci/artifacts",
+		"tar -xmzf \"$f\" -C .forge-ci/artifacts",
 		"    paths-ignore:\n      - \"*.md\"\n      - \"docs/**\"\n",
 	} {
 		assert.Contains(t, ci, want)
@@ -416,7 +416,7 @@ func TestTheJobShapeIsTheSpecs(t *testing.T) {
 		"uses: actions/upload-artifact@v9\n",
 		"tar -cf .forge-ci/carried/built-check.tar -C",
 		"path: .forge-ci/carried/built-check.tar\n          retention-days: 2\n",
-		"tar -xf \"$f\" -C",
+		"tar -xmf \"$f\" -C",
 		`TITLE: "red: ci"`,
 		`\"body\":\"look at it\"`,
 	} {

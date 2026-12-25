@@ -29,6 +29,8 @@ const (
 
 	digestsFile = "SHA256SUMS"
 
+	listWhatThisJobBuilt = "find " + artifactDir + " -type f -newer " + packMark + ` -printf '%P\0' > ` + packList
+
 	homeOfTheBuild = "/tmp/home-of-the-build"
 	asNobody       = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
 )
@@ -102,13 +104,11 @@ func writeSignedPack(b *strings.Builder, spec Spec, j job) {
       - name: Pack what this job built
         run: |
 `)
-	writeAsNobody(b, strings.NewReplacer(
-		"<artifacts>", artifactDir, "<mark>", packMark, "<list>", packList, "<carried>", carriedDir, "<archive>", archiveOf(spec, j), "<z>", tarZ(spec),
-	).Replace(`
-find <artifacts> -type f -newer <mark> -printf '%P\n' > <list>
-mkdir -p <carried>
-tar -c<z>f <archive> -C <artifacts> -T <list>
-`))
+	writeAsNobody(b, listWhatThisJobBuilt+"\nmkdir -p "+carriedDir+"\n"+packListedFiles(spec, j))
+}
+
+func packListedFiles(spec Spec, j job) string {
+	return fmt.Sprintf("tar -c%sf %s -C %s --null --verbatim-files-from -T %s", tarZ(spec), archiveOf(spec, j), artifactDir, packList)
 }
 
 func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
@@ -145,7 +145,7 @@ func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
             rm -rf <directory>
             mkdir -p <directory>
             ls <archive> <record> > /dev/null
-            find <archive> <record> -type f | sort | xargs sha256sum > <directory>/<digests>
+            find <archive> <record> -type f -print0 | sort -z | xargs -0 sha256sum > <directory>/<digests>
             cat <directory>/<digests>
             sign <directory>/<digests> <directory>/<digests>.sig
             if [ -f <registry> ]; then
@@ -200,7 +200,7 @@ func writeUnpack(b *strings.Builder, spec Spec, j job) {
           mkdir -p %[1]s
           for f in %[2]s; do
             [ -e "$f" ] || continue
-            tar -x%[3]sf "$f" -C %[1]s
+            tar -xm%[3]sf "$f" -C %[1]s
           done
           if [ -n "$(find %[1]s ! -type f ! -type d)" ]; then
             echo "::error::Unpacking failed: only files and directories are allowed"
