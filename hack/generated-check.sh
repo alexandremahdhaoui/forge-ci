@@ -44,7 +44,11 @@ fi
 : >"$work/generated"
 : >"$work/sources"
 
-git status --porcelain --untracked-files=all | cut -c4- >"$work/changed"
+changed_without_the_files_of_forge_factory() {
+    git status --porcelain --untracked-files=all -- . ':(exclude)go.mod' ':(exclude)go.sum' ':(exclude).gitignore'
+}
+
+changed_without_the_files_of_forge_factory | cut -c4- >"$work/changed"
 
 while read -r path; do
     if says_that_it_is_generated "$path"; then
