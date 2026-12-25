@@ -30,12 +30,14 @@ import (
 )
 
 type renderedJob struct {
+	If          string            `json:"if"`
 	Needs       []string          `json:"needs"`
 	Container   any               `json:"container"`
 	Permissions map[string]string `json:"permissions"`
 	Steps       []struct {
 		Name string            `json:"name"`
 		Uses string            `json:"uses"`
+		With map[string]any    `json:"with"`
 		Run  string            `json:"run"`
 		Env  map[string]string `json:"env"`
 	} `json:"steps"`
@@ -75,7 +77,10 @@ func TestOnlyTheJobThatSignsNamesTheKeyAndItStartsNoProgramOfARepository(t *test
 		require.Nil(t, job.Container)
 		require.Empty(t, job.Permissions)
 		require.Len(t, job.Steps, 3)
+		require.Equal(t, "needs.evaluate.outputs.outcome == 'proceed'", job.If, "a run that skips never touches the key")
 		require.Contains(t, job.Steps[0].Uses, "actions/download-artifact@")
+		require.Equal(t, "built-${{ github.run_id }}-"+job.Needs[1], job.Steps[0].With["pattern"], "no star, so the job takes only the archive of its own stage and run")
+		require.Equal(t, "${{ needs.evaluate.outputs.revision }}", job.Steps[1].Env["REVISION"])
 		require.Contains(t, job.Steps[1].Run, "openssl pkeyutl -sign")
 		require.Contains(t, job.Steps[2].Uses, "actions/upload-artifact@")
 
@@ -118,14 +123,16 @@ func newSigner(t *testing.T, compression, extension string) signer {
 	return signer{t: t, directory: t.TempDir(), script: jobs["sign"].Steps[1].Run, extension: extension}
 }
 
-func (s signer) carries(registry string) signer {
+func (s signer) carries(registry string) signer { return s.carriesAs("build", registry) }
+
+func (s signer) carriesAs(job, registry string) signer {
 	s.t.Helper()
 
 	source := s.t.TempDir()
 	require.NoError(s.t, os.MkdirAll(filepath.Join(source, "registry"), 0o750))
 	require.NoError(s.t, os.WriteFile(filepath.Join(source, "registry", "index.json"), []byte(registry), 0o600))
 
-	output, err := exec.Command("tar", "-caf", filepath.Join(s.directory, "built-build"+s.extension), "-C", source, "registry/index.json").CombinedOutput()
+	output, err := exec.Command("tar", "-caf", filepath.Join(s.directory, "built-"+job+s.extension), "-C", source, "registry/index.json").CombinedOutput()
 	require.NoError(s.t, err, string(output))
 
 	return s
@@ -138,7 +145,7 @@ func (s signer) run(key string) (output, signed string, err error) {
 
 	cmd := exec.Command("bash", "-e", "-c", s.script)
 	cmd.Dir = s.directory
-	cmd.Env = append(os.Environ(), "SIGNING_KEY="+key, "GITHUB_OUTPUT="+result)
+	cmd.Env = append(os.Environ(), "SIGNING_KEY="+key, "REVISION=abc", "GITHUB_OUTPUT="+result)
 
 	text, err := cmd.CombinedOutput()
 	answer, _ := os.ReadFile(result)
@@ -200,7 +207,7 @@ func TestTheJobRefusesAMissingAndABrokenKeyByNameAndNeverPrintsIt(t *testing.T) 
 		"": "The secret SIGNING_KEY is missing, so nothing can sign the registry of engines. Store the private key as the secret SIGNING_KEY of o/r.",
 		"-----BEGIN PRIVATE KEY-----\nU0VDUkVU\n-----END PRIVATE KEY-----": "The secret SIGNING_KEY holds no private Ed25519 key",
 	} {
-		job := newSigner(t, "", ".tar.gz").carries(`{}`)
+		job := newSigner(t, "", ".tar.gz").carries(`{"revision":"abc"}`)
 
 		output, signed, err := job.run(key)
 		require.Error(t, err)
@@ -209,6 +216,21 @@ func TestTheJobRefusesAMissingAndABrokenKeyByNameAndNeverPrintsIt(t *testing.T) 
 		require.Empty(t, signed)
 		require.NoFileExists(t, filepath.Join(job.directory, "built-sign.tar.gz"))
 	}
+}
+
+func TestTheJobSignsOnlyTheRegistryOfItsOwnStageAndItsOwnRevision(t *testing.T) {
+	t.Parallel()
+
+	key := registrytest.NewKey(t).Private
+
+	output, signed, err := newSigner(t, "", ".tar.gz").carries(`{"revision":"another"}`).run(key)
+	require.Error(t, err)
+	require.Contains(t, output, "The registry belongs to another revision than abc")
+	require.Empty(t, signed)
+
+	output, signed, err = newSigner(t, "", ".tar.gz").carriesAs("build-evil", `{"revision":"abc"}`).run(key)
+	require.NoError(t, err, output)
+	require.Equal(t, "signed=false", signed)
 }
 
 func TestTheJobPassesWhenNoRegistryWaitsForASignature(t *testing.T) {

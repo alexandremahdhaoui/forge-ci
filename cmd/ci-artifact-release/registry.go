@@ -65,17 +65,33 @@ func registryOf(root, version string, repos map[string]string) (registry, error)
 }
 
 func refuseAnUnsignedReleaseBefore(ctx context.Context, api githubadapter.API, home string) error {
-	newest, found, err := api.LatestRelease(ctx, home)
-	if err != nil || !found || !engineregistry.HasRegistry(newest.TagName) {
+	releases, err := api.Releases(ctx, home)
+	if err != nil {
 		return err
 	}
 
-	if slices.ContainsFunc(newest.Assets, func(asset githubadapter.Asset) bool { return asset.Name == engineregistry.SignatureFile }) {
+	isUnsigned := func(release githubadapter.Release) bool {
+		return !release.Draft && engineregistry.HasRegistry(release.TagName) && !isSigned(release)
+	}
+
+	at := slices.IndexFunc(releases, isUnsigned)
+	if at < 0 {
 		return nil
 	}
 
-	return fmt.Errorf("the release %s has no file %s, and forge refuses the engines of every release after %s without it. Write %s to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge",
-		newest.TagName, engineregistry.SignatureFile, engineregistry.LastReleaseWithoutRegistry, newest.TagName)
+	unsigned := releases[at].TagName
+	repair := fmt.Sprintf("Write %s to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge", unsigned)
+
+	if slices.ContainsFunc(releases, isSigned) {
+		repair = fmt.Sprintf("Delete the release %s on GitHub, because a signed release exists already and must keep its registry", unsigned)
+	}
+
+	return fmt.Errorf("the release %s has no file %s, and forge refuses the engines of every release after %s without it. %s",
+		unsigned, engineregistry.SignatureFile, engineregistry.LastReleaseWithoutRegistry, repair)
+}
+
+func isSigned(release githubadapter.Release) bool {
+	return slices.ContainsFunc(release.Assets, func(asset githubadapter.Asset) bool { return asset.Name == engineregistry.SignatureFile })
 }
 
 func (r registry) signed(revision string, build func(createdAt string) ([]byte, error)) (index, signature []byte, err error) {

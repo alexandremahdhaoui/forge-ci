@@ -310,7 +310,7 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 		}
 
 		if i > 0 && spec.Stages[i-1].Name == signatureOf {
-			jobs = append(jobs, job{id: jobSign, needs: append([]string{jobEvaluate}, prev...), gated: true})
+			jobs = append(jobs, job{id: jobSign, needs: append([]string{jobEvaluate}, prev...), uses: slices.Clone(prev), gated: true})
 			prev = append(prev, jobSign)
 			signatureOf = ""
 		}
@@ -388,34 +388,35 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 func writeSignatureJob(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
 	fmt.Fprintf(b, "  %s:\n    name: Sign the registry of engines\n", j.id)
 	writeList(b, "    ", "needs", j.needs)
+	fmt.Fprintf(b, "    if: needs.%s.outputs.outcome == 'proceed'\n    runs-on: %s\n    permissions: {}\n    steps:", jobEvaluate, spec.RunsOn)
+
+	archives := make([]string, 0, len(j.uses))
+
+	for _, used := range j.uses {
+		archives = append(archives, "built-"+used+tarExt(spec))
+		fmt.Fprintf(b, "\n      - name: Bring back what %s built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-%s\n          merge-multiple: true\n",
+			used, spec.Actions.DownloadArtifact, used)
+	}
+
 	b.WriteString(strings.NewReplacer(
+		"<archives>", strings.Join(archives, " "),
 		"<stage>", w.Signature.Stage,
 		"<secret>", w.Signature.Secret,
-		"<download>", spec.Actions.DownloadArtifact,
 		"<upload>", spec.Actions.UploadArtifact,
 		"<registry>", citypes.RegistryInArtifactDir,
-		"<runs-on>", spec.RunsOn,
 		"<days>", strconv.Itoa(spec.Carry.Retention),
 		"<repo>", spec.Repo,
 		"<ext>", tarExt(spec),
 		"<evaluate>", jobEvaluate,
 		"<job>", j.id,
-	).Replace(`    if: needs.<evaluate>.outputs.outcome == 'proceed'
-    runs-on: <runs-on>
-    permissions: {}
-    steps:
-      - name: Bring the registry into this job
-        uses: <download>
-        with:
-          pattern: built-${{ github.run_id }}-<stage>*
-          merge-multiple: true
-
+	).Replace(`
       - name: Sign the registry with openssl
         id: sign
         env:
+          REVISION: ${{ needs.<evaluate>.outputs.revision }}
           <secret>: ${{ secrets.<secret> }}
         run: |
-          for archive in built-*<ext>; do
+          for archive in <archives>; do
             if [ -f "$archive" ] && tar -tf "$archive" | grep -x <registry> > found; then
               tar -xOf "$archive" <registry> > index.json
             fi
@@ -424,6 +425,10 @@ func writeSignatureJob(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
             echo "the stage <stage> wrote no registry, so nothing waits for a signature"
             echo signed=false >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if ! grep -E "\"revision\": *\"$REVISION\"" index.json > found; then
+            echo "::error::The registry belongs to another revision than $REVISION, which this run releases, so nothing signs it."
+            exit 1
           fi
           if [ -z "$<secret>" ]; then
             echo "::error::The secret <secret> is missing, so nothing can sign the registry of engines. Store the private key as the secret <secret> of <repo>."

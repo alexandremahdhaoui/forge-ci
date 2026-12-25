@@ -569,6 +569,43 @@ func (s Semantic) empty() bool {
 		len(s.Ignore) == 0 && s.Unmatched == ""
 }
 
+func (p Pipeline) SignedReleases() []string {
+	var repos []string
+
+	for _, stage := range p.Stages {
+		if !p.signs(stage.Name) {
+			continue
+		}
+
+		for _, sub := range stage.Substages {
+			for _, engine := range p.Engines {
+				if repo, _ := engine.Spec["repo"].(string); repo != "" && engine.Alias == sub.Engine && engine.Type == PortArtifact {
+					repos = append(repos, repo)
+				}
+			}
+		}
+	}
+
+	return repos
+}
+
+func (p Pipeline) signs(stage string) bool {
+	for _, engine := range p.Engines {
+		workflows, _ := engine.Spec["workflows"].([]any)
+
+		for _, declared := range workflows {
+			workflow, _ := declared.(map[string]any)
+			signature, _ := workflow["signature"].(map[string]any)
+
+			if signature["stage"] == stage {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 func IgnoreRepos(spec map[string]any) []string {
 	raw, ok := spec["ignoreRepos"].([]any)
 	if !ok {

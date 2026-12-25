@@ -183,6 +183,21 @@ func TestGitHubRealizerForceRotatesAnExistingSecret(t *testing.T) {
 	assert.Contains(t, action.Text, "rotated secret S on o/r")
 }
 
+func TestForceNamesTheStoredSecretThatHasNoNewValueAndKeepsIt(t *testing.T) {
+	t.Setenv("EMPTY_SOURCE", "")
+
+	r, api := githubRealizer(t)
+	api.EXPECT().SecretExists(mock.Anything, "o/r", "S").Return(true, nil)
+
+	_, err := r.Realize(citypes.Resource{
+		Kind: managercontroller.KindActionsSecret,
+		Name: "o/r/S",
+		Spec: map[string]any{"repo": "o/r", "secret": "S", "fromEnv": "EMPTY_SOURCE"},
+	}, managercontroller.Options{Force: true})
+	require.ErrorContains(t, err, "rotating secret S on o/r: --force writes every declared secret again")
+	require.ErrorContains(t, err, "Export a new value for S, or run without --force to keep the stored one")
+}
+
 func TestGitHubRealizerRefusesAnEmptySecretSource(t *testing.T) {
 	t.Setenv("EMPTY_SOURCE", "")
 

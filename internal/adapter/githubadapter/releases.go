@@ -44,27 +44,30 @@ type Asset struct {
 	Name string `json:"name"`
 }
 
-func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, bool, error) {
-	return c.release(ctx, repo, "latest")
+func (c *Client) Releases(ctx context.Context, repo string) ([]Release, error) {
+	var newestFirst []Release
+
+	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/releases?per_page=100", repo), nil, &newestFirst); err != nil {
+		return nil, fmt.Errorf("reading the releases of %q: %w", repo, err)
+	}
+
+	return newestFirst, nil
 }
 
 // ReleaseByTag answers the release published under a tag, and whether the
 // repo carries one. Absent is not an error: it is what a first release of a
 // tag looks like, and the caller publishes rather than failing.
 func (c *Client) ReleaseByTag(ctx context.Context, repo, tag string) (Release, bool, error) {
-	return c.release(ctx, repo, "tags/"+url.PathEscape(tag))
-}
-
-func (c *Client) release(ctx context.Context, repo, which string) (Release, bool, error) {
 	var out Release
 
-	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/releases/%s", repo, which), nil, &out)
+	err := c.do(ctx, http.MethodGet,
+		fmt.Sprintf("/repos/%s/releases/tags/%s", repo, url.PathEscape(tag)), nil, &out)
 	if errors.Is(err, ErrNotFound) {
 		return Release{}, false, nil
 	}
 
 	if err != nil {
-		return Release{}, false, fmt.Errorf("reading the release %s in %q: %w", which, repo, err)
+		return Release{}, false, fmt.Errorf("reading release %q in %q: %w", tag, repo, err)
 	}
 
 	return out, true, nil

@@ -181,6 +181,13 @@ func (r GitHubRealizer) realizeSecret(res citypes.Resource, opts Options) (Actio
 	}
 
 	value := citypes.SecretFromEnv(fromEnv)
+	if value == "" && existed {
+		return Action{}, fmt.Errorf(
+			"rotating secret %s on %s: --force writes every declared secret again, so it needs a value for each of them, and nothing is set in %s. "+
+				"Export a new value for %s, or run without --force to keep the stored one",
+			secret, repo, source, secret)
+	}
+
 	if value == "" {
 		return Action{}, fmt.Errorf(
 			"reading secret %s on %s: nothing is set in %s. export it in .envrc before bootstrapping",

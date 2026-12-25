@@ -83,11 +83,11 @@ func releaseOfTheToolchain(t *testing.T, keys ...registrytest.Key) toolchainRele
 	return toolchainRelease{t: t, root: root, in: in, git: gitadaptermock.NewMockGit(t), api: githubadaptermock.NewMockAPI(t)}
 }
 
-func (r toolchainRelease) readsGitHub(newest githubadapter.Release) toolchainRelease {
+func (r toolchainRelease) readsGitHub(newestFirst ...githubadapter.Release) toolchainRelease {
 	r.git.EXPECT().HasRemote(mock.Anything, r.root+"/m").Return(true, nil).Maybe()
 	r.git.EXPECT().RemoteTagAt(mock.Anything, r.root+"/m", version).Return("", false, nil).Maybe()
 	r.api.EXPECT().ReleaseByTag(mock.Anything, home, version).Return(githubadapter.Release{}, false, nil).Maybe()
-	r.api.EXPECT().LatestRelease(mock.Anything, home).Return(newest, true, nil).Maybe()
+	r.api.EXPECT().Releases(mock.Anything, home).Return(newestFirst, nil).Maybe()
 	r.api.EXPECT().IsPrivate(mock.Anything, home).Return(false, nil).Maybe()
 	r.api.EXPECT().IsPrivate(mock.Anything, "o/m").Return(false, nil).Maybe()
 
@@ -122,7 +122,15 @@ func sign(t *testing.T, file string, key registrytest.Key) {
 	require.NoError(t, os.WriteFile(file+".sig", ed25519.Sign(private.(ed25519.PrivateKey), index), 0o600))
 }
 
-var releaseBefore = githubadapter.Release{TagName: engineregistry.LastReleaseWithoutRegistry}
+var releaseBefore = unsigned(engineregistry.LastReleaseWithoutRegistry)
+
+func unsigned(tag string) githubadapter.Release {
+	return githubadapter.Release{TagName: tag, Assets: []githubadapter.Asset{{Name: "index.json"}}}
+}
+
+func signed(tag string) githubadapter.Release {
+	return githubadapter.Release{TagName: tag, Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}
+}
 
 func TestAReleaseOfTheToolchainWritesTheRegistryThenPublishesItWithItsSignature(t *testing.T) {
 	key := registrytest.NewKey(t)
@@ -217,9 +225,9 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 	key := registrytest.NewKey(t)
 
 	for name, broken := range map[string]struct {
-		change func(t *testing.T, release *toolchainRelease)
-		newest githubadapter.Release
-		want   string
+		change   func(t *testing.T, release *toolchainRelease)
+		releases []githubadapter.Release
+		want     string
 	}{
 		"a version for which forge asks no registry": {
 			change: func(_ *testing.T, release *toolchainRelease) {
@@ -228,9 +236,19 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 			want: "forge never asks the release " + engineregistry.LastReleaseWithoutRegistry + " for a registry",
 		},
 		"a release without a signature came after the last expected one": {
-			change: func(*testing.T, *toolchainRelease) {},
-			newest: githubadapter.Release{TagName: "v0.98.0", Assets: []githubadapter.Asset{{Name: "index.json"}}},
-			want:   "Write v0.98.0 to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge",
+			change:   func(*testing.T, *toolchainRelease) {},
+			releases: []githubadapter.Release{unsigned("v0.98.0"), releaseBefore},
+			want:     "Write v0.98.0 to LastReleaseWithoutRegistry in pkg/engineregistry/reader.go of forge",
+		},
+		"a release without a signature came after a signed one": {
+			change:   func(*testing.T, *toolchainRelease) {},
+			releases: []githubadapter.Release{unsigned("v0.98.0"), signed("v0.97.0"), releaseBefore},
+			want:     "Delete the release v0.98.0 on GitHub, because a signed release exists already and must keep its registry",
+		},
+		"a release without a signature stands before a signed one": {
+			change:   func(*testing.T, *toolchainRelease) {},
+			releases: []githubadapter.Release{signed("v0.98.0"), unsigned("v0.97.0"), releaseBefore},
+			want:     "Delete the release v0.97.0 on GitHub",
 		},
 		"forge knows no key at all": {
 			change: func(*testing.T, *toolchainRelease) {
@@ -255,7 +273,7 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			release := releaseOfTheToolchain(t, key).readsGitHub(broken.newest)
+			release := releaseOfTheToolchain(t, key).readsGitHub(broken.releases...)
 			broken.change(t, &release)
 
 			_, err := release.publish()
@@ -266,8 +284,10 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 }
 
 func TestAReleaseAfterASignedReleaseGoesOn(t *testing.T) {
-	signed := githubadapter.Release{TagName: "v0.98.0", Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}
-	releaseOfTheToolchain(t, registrytest.NewKey(t)).readsGitHub(signed).writesTheRegistry()
+	draft := unsigned("v0.98.1")
+	draft.Draft = true
+
+	releaseOfTheToolchain(t, registrytest.NewKey(t)).readsGitHub(draft, signed("v0.98.0"), releaseBefore).writesTheRegistry()
 }
 
 func TestAPublicReleaseNeverNamesAnEngineOfAPrivateRepository(t *testing.T) {

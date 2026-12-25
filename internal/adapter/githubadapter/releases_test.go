@@ -122,19 +122,21 @@ func TestIsPrivateReadsTheVisibilityAndRefusesAnAnswerWithoutIt(t *testing.T) {
 	require.ErrorIs(t, err, githubadapter.ErrNotFound)
 }
 
-func TestTheLatestReleaseNamesItsTagAndItsFiles(t *testing.T) {
+func TestTheReleasesNameTheirTagsAndTheirFiles(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/repos/o/r/releases/latest", r.URL.Path)
-		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","assets":[{"name":"index.json"},{"name":"index.json.sig"}]}`))
+		assert.Equal(t, "/repos/o/r/releases?per_page=100", r.URL.String())
+		_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","draft":true},{"tag_name":"v0.1.0","assets":[{"name":"index.json"},{"name":"index.json.sig"}]}]`))
 	}))
 	defer srv.Close()
 
-	latest, found, err := githubadapter.New(srv.Client(), srv.URL, "pat").LatestRelease(t.Context(), "o/r")
+	releases, err := githubadapter.New(srv.Client(), srv.URL, "pat").Releases(t.Context(), "o/r")
 	require.NoError(t, err)
-	assert.True(t, found)
-	assert.Equal(t, githubadapter.Release{TagName: "v0.2.0", Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}, latest)
+	assert.Equal(t, []githubadapter.Release{
+		{TagName: "v0.2.0", Draft: true},
+		{TagName: "v0.1.0", Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}},
+	}, releases)
 }
 
 func TestReleaseByTagAnswersAbsentRatherThanFailingBecauseAFirstPublishHasNoRelease(t *testing.T) {

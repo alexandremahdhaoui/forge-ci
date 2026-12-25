@@ -61,7 +61,7 @@ type Reconciler interface {
 // calls this rather than a CLI the image may not carry, so the idempotency
 // rule lives in a controller with a test instead of in a shell `if`.
 type Publisher interface {
-	Publish(ctx context.Context, dir, repo, tag, sha string) (releasecontroller.Report, error)
+	Publish(ctx context.Context, dir, repo, tag, sha string, signed []string) (releasecontroller.Report, error)
 }
 
 // GitHubFor builds the controller that reaches GitHub. It is a function
@@ -102,9 +102,6 @@ func (d *Driver) Run(ctx context.Context, args []string) error {
 
 	verb := args[0]
 
-	// release acts on one repo somebody named and never reads a pipeline, so
-	// it is answered before the config is loaded. The generated release
-	// workflow calls it from a job that has a checkout and no forge-ci.yaml.
 	if verb == "release" {
 		return d.release(ctx, args[1:])
 	}

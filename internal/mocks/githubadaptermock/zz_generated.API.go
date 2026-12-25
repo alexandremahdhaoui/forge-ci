@@ -315,78 +315,6 @@ func (_c *MockAPI_IsPrivate_Call) RunAndReturn(run func(ctx context.Context, rep
 	return _c
 }
 
-// LatestRelease provides a mock function for the type MockAPI
-func (_mock *MockAPI) LatestRelease(ctx context.Context, repo string) (githubadapter.Release, bool, error) {
-	ret := _mock.Called(ctx, repo)
-
-	if len(ret) == 0 {
-		panic("no return value specified for LatestRelease")
-	}
-
-	var r0 githubadapter.Release
-	var r1 bool
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (githubadapter.Release, bool, error)); ok {
-		return returnFunc(ctx, repo)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) githubadapter.Release); ok {
-		r0 = returnFunc(ctx, repo)
-	} else {
-		r0 = ret.Get(0).(githubadapter.Release)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) bool); ok {
-		r1 = returnFunc(ctx, repo)
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, string) error); ok {
-		r2 = returnFunc(ctx, repo)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
-}
-
-// MockAPI_LatestRelease_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LatestRelease'
-type MockAPI_LatestRelease_Call struct {
-	*mock.Call
-}
-
-// LatestRelease is a helper method to define mock.On call
-//   - ctx context.Context
-//   - repo string
-func (_e *MockAPI_Expecter) LatestRelease(ctx any, repo any) *MockAPI_LatestRelease_Call {
-	return &MockAPI_LatestRelease_Call{Call: _e.mock.On("LatestRelease", ctx, repo)}
-}
-
-func (_c *MockAPI_LatestRelease_Call) Run(run func(ctx context.Context, repo string)) *MockAPI_LatestRelease_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAPI_LatestRelease_Call) Return(release githubadapter.Release, b bool, err error) *MockAPI_LatestRelease_Call {
-	_c.Call.Return(release, b, err)
-	return _c
-}
-
-func (_c *MockAPI_LatestRelease_Call) RunAndReturn(run func(ctx context.Context, repo string) (githubadapter.Release, bool, error)) *MockAPI_LatestRelease_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // ListRuns provides a mock function for the type MockAPI
 func (_mock *MockAPI) ListRuns(ctx context.Context, repo string, workflowFile string, createdAfter time.Time) ([]githubadapter.RunInfo, error) {
 	ret := _mock.Called(ctx, repo, workflowFile, createdAfter)
@@ -760,6 +688,74 @@ func (_c *MockAPI_ReleaseByTag_Call) Return(release githubadapter.Release, b boo
 }
 
 func (_c *MockAPI_ReleaseByTag_Call) RunAndReturn(run func(ctx context.Context, repo string, tag string) (githubadapter.Release, bool, error)) *MockAPI_ReleaseByTag_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Releases provides a mock function for the type MockAPI
+func (_mock *MockAPI) Releases(ctx context.Context, repo string) ([]githubadapter.Release, error) {
+	ret := _mock.Called(ctx, repo)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Releases")
+	}
+
+	var r0 []githubadapter.Release
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]githubadapter.Release, error)); ok {
+		return returnFunc(ctx, repo)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []githubadapter.Release); ok {
+		r0 = returnFunc(ctx, repo)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]githubadapter.Release)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, repo)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAPI_Releases_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Releases'
+type MockAPI_Releases_Call struct {
+	*mock.Call
+}
+
+// Releases is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+func (_e *MockAPI_Expecter) Releases(ctx any, repo any) *MockAPI_Releases_Call {
+	return &MockAPI_Releases_Call{Call: _e.mock.On("Releases", ctx, repo)}
+}
+
+func (_c *MockAPI_Releases_Call) Run(run func(ctx context.Context, repo string)) *MockAPI_Releases_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPI_Releases_Call) Return(releases []githubadapter.Release, err error) *MockAPI_Releases_Call {
+	_c.Call.Return(releases, err)
+	return _c
+}
+
+func (_c *MockAPI_Releases_Call) RunAndReturn(run func(ctx context.Context, repo string) ([]githubadapter.Release, error)) *MockAPI_Releases_Call {
 	_c.Call.Return(run)
 	return _c
 }
