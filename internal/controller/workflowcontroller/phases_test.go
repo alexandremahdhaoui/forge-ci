@@ -73,14 +73,14 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 
 	for _, want := range []string{
 		"  self-reconcile:\n    name: Reconcile CI resources\n    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n",
-		"  evaluate:\n    name: Evaluate next steps\n    needs: [self-reconcile]\n    if: needs.self-reconcile.outputs.outcome == 'converged'\n" +
+		"  evaluate:\n    name: Evaluate next steps\n    needs:\n      - self-reconcile\n    if: needs.self-reconcile.outputs.outcome == 'converged'\n" +
 			"    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n" +
 			"      revision: ${{ steps.phase.outputs.revision }}\n",
 		"--phase self-reconcile\n          ); echo \"$?\" > \"$RUNNER_TEMP/phase.status\"; } | tee \"$RUNNER_TEMP/phase.out\"\n",
 		"sed -n -e 's/^self-reconcile: //p' \"$RUNNER_TEMP/phase.out\" | tail -n 1",
-		"  check:\n    name: check\n    needs: [evaluate]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
-		"  build:\n    name: build\n    needs: [evaluate, check]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
-		"  publish:\n    name: publish\n    needs: [evaluate, build]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
+		"  check:\n    name: check\n    needs:\n      - evaluate\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
+		"  build:\n    name: build\n    needs:\n      - evaluate\n      - check\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
+		"  publish:\n    name: publish\n    needs:\n      - evaluate\n      - build\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
 		"- name: Reconcile CI resources\n",
 		"- name: Evaluate next steps\n",
 		"- name: Run stage check\n",
@@ -99,7 +99,7 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 		"tar -czf .forge-ci/carried/built-build.tar.gz -C .forge-ci/artifacts -T .forge-ci/pack-list",
 		"if: steps.pack.outputs.packed == 'true'\n        uses: actions/upload-artifact@v7",
 		"tar -xzf \"$f\" -C .forge-ci/artifacts",
-		"    paths-ignore: [\"*.md\", \"docs/**\"]\n",
+		"    paths-ignore:\n      - \"*.md\"\n      - \"docs/**\"\n",
 	} {
 		assert.Contains(t, ci, want)
 	}
@@ -130,10 +130,10 @@ func TestJobsPerSubstageWaitOnEverySubstageOfTheStageBefore(t *testing.T) {
 	ci := renderCI(t, spec)
 
 	for _, want := range []string{
-		"  check-default:\n    name: check › default\n    needs: [evaluate]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
-		"  build-default:\n    name: build › default\n    needs: [evaluate, check-default]\n",
-		"  publish-default:\n    name: publish › default\n    needs: [evaluate, build-default]\n",
-		"  publish-dist:\n    name: publish › dist\n    needs: [evaluate, build-default]\n",
+		"  check-default:\n    name: check › default\n    needs:\n      - evaluate\n    if: needs.evaluate.outputs.outcome == 'proceed'\n",
+		"  build-default:\n    name: build › default\n    needs:\n      - evaluate\n      - check-default\n",
+		"  publish-default:\n    name: publish › default\n    needs:\n      - evaluate\n      - build-default\n",
+		"  publish-dist:\n    name: publish › dist\n    needs:\n      - evaluate\n      - build-default\n",
 		"- name: Run publish dist\n",
 		"--phase stages --stage publish --substage dist --revision ${{ needs.evaluate.outputs.revision }}\n",
 		"name: built-${{ github.run_id }}-publish-dist\n",
@@ -176,16 +176,16 @@ func TestASubstageNeedRendersAsAnEdgeBetweenItsJobs(t *testing.T) {
 	}}
 
 	stageJobs := renderCI(t, spec)
-	assert.Contains(t, stageJobs, "  release:\n    name: release\n    needs: [evaluate]\n")
+	assert.Contains(t, stageJobs, "  release:\n    name: release\n    needs:\n      - evaluate\n")
 	assert.NotContains(t, stageJobs, "release-container")
 
 	spec.Jobs = workflowcontroller.JobsPerSubstage
 	ci := renderCI(t, spec)
 
 	for _, want := range []string{
-		"  release-artifacts:\n    name: release › artifacts\n    needs: [evaluate]\n",
-		"  release-container:\n    name: release › container\n    needs: [evaluate, release-artifacts]\n",
-		"  release-revision:\n    name: release › revision\n    needs: [evaluate, release-container]\n",
+		"  release-artifacts:\n    name: release › artifacts\n    needs:\n      - evaluate\n",
+		"  release-container:\n    name: release › container\n    needs:\n      - evaluate\n      - release-artifacts\n",
+		"  release-revision:\n    name: release › revision\n    needs:\n      - evaluate\n      - release-container\n",
 	} {
 		assert.Contains(t, ci, want)
 	}
@@ -207,7 +207,7 @@ func TestPhasesWithoutStageNamesRenderOneStagesJob(t *testing.T) {
 	spec.Stages = nil
 
 	ci := renderCI(t, spec)
-	assert.Contains(t, ci, "  stages:\n    name: Run the stages\n    needs: [evaluate]\n    if: needs.evaluate.outputs.outcome == 'proceed'\n")
+	assert.Contains(t, ci, "  stages:\n    name: Run the stages\n    needs:\n      - evaluate\n    if: needs.evaluate.outputs.outcome == 'proceed'\n")
 	assert.Contains(t, ci, "--phase stages --revision ${{ needs.evaluate.outputs.revision }}\n")
 	assert.Contains(t, ci, "name: built-${{ github.run_id }}-stages\n")
 }
@@ -281,7 +281,7 @@ func TestPathsIgnoreRendersOnlyWhenSet(t *testing.T) {
 
 	files, err := workflowcontroller.RenderAll(spec)
 	require.NoError(t, err)
-	assert.Contains(t, files[0].Content, "  push:\n    branches: [main]\n    paths-ignore: [\"*.md\", \"docs/**\"]\n")
+	assert.Contains(t, files[0].Content, "  push:\n    branches:\n      - main\n    paths-ignore:\n      - \"*.md\"\n      - \"docs/**\"\n")
 	assert.Equal(t, 1, strings.Count(files[0].Content, "runs-on:"))
 
 	spec.Workflows[0].On.Push.IgnorePaths = nil
@@ -484,5 +484,5 @@ func TestAnUnknownOrRetiredKeyIsRefusedByName(t *testing.T) {
 	require.NoError(t, err)
 	files, err := workflowcontroller.RenderAll(parsed)
 	require.NoError(t, err)
-	assert.Contains(t, files[0].Content, "  push:\n    branches: [main]\n    paths-ignore: [\"*.md\"]\n")
+	assert.Contains(t, files[0].Content, "  push:\n    branches:\n      - main\n    paths-ignore:\n      - \"*.md\"\n")
 }

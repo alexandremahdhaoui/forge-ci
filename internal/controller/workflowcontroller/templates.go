@@ -163,8 +163,9 @@ func writeOn(b *strings.Builder, on OnSpec) {
 	}
 
 	if len(on.Events) > 0 {
-		fmt.Fprintf(b, "  repository_dispatch:\n    types: [%s]\n  workflow_dispatch: {}\n",
-			strings.Join(on.Events, ", "))
+		b.WriteString("  repository_dispatch:\n")
+		writeList(b, "    ", "types", on.Events)
+		b.WriteString("  workflow_dispatch: {}\n")
 	}
 
 	// A push to the repo the workflow lives on. Nothing dispatches when a
@@ -173,10 +174,11 @@ func writeOn(b *strings.Builder, on OnSpec) {
 	// only the ignored paths never starts the run: the platform's own
 	// filter, blind to what a file is for.
 	if on.Push != nil {
-		fmt.Fprintf(b, "  push:\n    branches: [%s]\n", strings.Join(on.Push.Branches, ", "))
+		b.WriteString("  push:\n")
+		writeList(b, "    ", "branches", on.Push.Branches)
 
 		if len(on.Push.IgnorePaths) > 0 {
-			fmt.Fprintf(b, "    paths-ignore: [%s]\n", quoteList(on.Push.IgnorePaths))
+			writeList(b, "    ", "paths-ignore", quoted(on.Push.IgnorePaths))
 		}
 	}
 }
@@ -455,7 +457,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		if len(j.needs) > 0 {
-			fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(j.needs, ", "))
+			writeList(b, "    ", "needs", j.needs)
 		}
 
 		if j.id == jobEvaluate {
@@ -593,15 +595,21 @@ func outcomeOutput(phases ...string) string {
 	return "echo \"outcome=$(sed -n" + sed.String() + " " + phaseOut + " | tail -n 1)\" >> \"$GITHUB_OUTPUT\""
 }
 
-// quoteList renders a YAML flow list of quoted strings, so a glob like
-// "*.md" survives the parser.
-func quoteList(items []string) string {
-	quoted := make([]string, 0, len(items))
+func writeList(b *strings.Builder, indent, key string, items []string) {
+	fmt.Fprintf(b, "%s%s:\n", indent, key)
+
 	for _, item := range items {
-		quoted = append(quoted, `"`+strings.ReplaceAll(item, `"`, `\"`)+`"`)
+		fmt.Fprintf(b, "%s  - %s\n", indent, item)
+	}
+}
+
+func quoted(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, `"`+strings.ReplaceAll(item, `"`, `\"`)+`"`)
 	}
 
-	return strings.Join(quoted, ", ")
+	return out
 }
 
 const jobReport = "report"
@@ -621,8 +629,9 @@ func writeReportJob(b *strings.Builder, spec Spec, w WorkflowSpec, needs []strin
 	fmt.Fprintf(b, `
   %s:
     name: Report the result of this run
-    needs: [%s]
-    if: always()
+`, jobReport)
+	writeList(b, "    ", "needs", needs)
+	fmt.Fprintf(b, `    if: always()
     runs-on: %s
     steps:
       - name: Report the result of this run
@@ -679,7 +688,7 @@ func writeReportJob(b *strings.Builder, spec Spec, w WorkflowSpec, needs []strin
           fi
           github -X POST "$issues/$number/comments" -d "{\"body\":\"$run succeeded in every job, so this run closes the issue.\"}"
           github -X PATCH "$issues/$number" -d '{"state":"closed","state_reason":"completed"}'
-`, jobReport, strings.Join(needs, ", "), spec.RunsOn, title, neededOutcomes(needs), spec.FailureReport.Body)
+`, spec.RunsOn, title, neededOutcomes(needs), spec.FailureReport.Body)
 
 	return nil
 }
@@ -715,15 +724,17 @@ func renderFanOut(spec Spec, w WorkflowSpec) string {
 
 on:
   push:
-    tags: ["%s"]
+    tags:
+      - "%s"
 
 jobs:
   dispatch:
     runs-on: %s
     strategy:
       matrix:
-        consumer: [%s]
-    steps:
+`, w.Name, tag, spec.RunsOn)
+	writeList(&b, "        ", "consumer", w.Consumers)
+	fmt.Fprintf(&b, `    steps:
       - name: Tell ${{ matrix.consumer }}
         run: |
           curl -sS -X POST \
@@ -731,7 +742,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "%s/repos/${{ github.repository_owner }}/${{ matrix.consumer }}/dispatches" \
             -d '{"event_type":"%s","client_payload":{"tag":"${{ github.ref_name }}"}}'
-`, w.Name, tag, spec.RunsOn, strings.Join(w.Consumers, ", "), w.Secret, apiBase, w.EventType)
+`, w.Secret, apiBase, w.EventType)
 
 	return b.String()
 }
@@ -1004,9 +1015,12 @@ func writeWorkspaceCheckout(b *strings.Builder, spec Spec, secret string) {
 `)
 
 	if secret != "" {
+		owner, _, _ := strings.Cut(spec.Repo, "/")
+
 		fmt.Fprintf(b,
-			`          git config --global url."https://x-access-token:${{ secrets.%s }}@github.com/".insteadOf "git@github.com:"
-`, secret)
+			`          git config --global url."https://x-access-token:${{ secrets.%[1]s }}@github.com/".insteadOf "git@github.com:"
+          git config --global url."https://x-access-token:${{ secrets.%[1]s }}@github.com/%[2]s/".insteadOf "https://github.com/%[2]s/"
+`, secret, owner)
 	}
 
 	writeIndented(b, spec.Workspace.BootstrapCommand)

@@ -607,7 +607,7 @@ func TestRenderFanOutDefaultsTheTagPattern(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	assert.Contains(t, files[0].Content, `tags: ["v*"]`)
+	assert.Contains(t, files[0].Content, "tags:\n      - \"v*\"\n")
 }
 
 func TestDeclareRefusesANamelessSecret(t *testing.T) {
@@ -806,7 +806,7 @@ func TestOnlyAScheduledWorkflowRaisesItsOwnAlarm(t *testing.T) {
 	}
 
 	scheduled := byName["intake"]
-	assert.Contains(t, scheduled, "\n  report:\n    name: Report the result of this run\n    needs: [apply]\n    if: always()\n")
+	assert.Contains(t, scheduled, "\n  report:\n    name: Report the result of this run\n    needs:\n      - apply\n    if: always()\n")
 	assert.NotContains(t, scheduled, "if: failure()")
 	assert.Contains(t, scheduled, "issues: write",
 		"a workflow that files an issue needs the permission to file one")
@@ -818,7 +818,7 @@ func TestOnlyAScheduledWorkflowRaisesItsOwnAlarm(t *testing.T) {
 		"reporting a failure must not need a secret somebody has to remember to seal")
 
 	dispatched := byName["request"]
-	assert.Contains(t, dispatched, "\n  report:\n    name: Report the result of this run\n    needs: [file]\n",
+	assert.Contains(t, dispatched, "\n  report:\n    name: Report the result of this run\n    needs:\n      - file\n",
 		"a run somebody triggered from another repo has no audience here")
 	assert.Contains(t, dispatched, "issues: write")
 
@@ -952,7 +952,7 @@ func TestAPipelineCanRunOnItsOwnPushAndOnlyOneAtATime(t *testing.T) {
 	require.Len(t, files, 1)
 
 	got := files[0].Content
-	assert.Contains(t, got, "  push:\n    branches: [main]\n")
+	assert.Contains(t, got, "  push:\n    branches:\n      - main\n")
 
 	assert.Contains(t, got, "\nconcurrency:\n  group: ${{ github.workflow }}\n  cancel-in-progress: false\n")
 

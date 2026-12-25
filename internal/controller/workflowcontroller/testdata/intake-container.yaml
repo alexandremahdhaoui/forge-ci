@@ -42,6 +42,7 @@ jobs:
       - name: Check out the workspace around this repo
         run: |
           git config --global url."https://x-access-token:${{ secrets.FORGE_CI_GITHUB_TOKEN }}@github.com/".insteadOf "git@github.com:"
+          git config --global url."https://x-access-token:${{ secrets.FORGE_CI_GITHUB_TOKEN }}@github.com/alexandremahdhaoui/".insteadOf "https://github.com/alexandremahdhaoui/"
           go run github.com/alexandremahdhaoui/forge-factory/cmd/forge-factory@7d34e3e bootstrap git@github.com:alexandremahdhaoui/golden-factory.git .
 
       - name: Run the register pipeline
@@ -81,7 +82,8 @@ jobs:
 
   report:
     name: Report the result of this run
-    needs: [apply]
+    needs:
+      - apply
     if: always()
     runs-on: ubuntu-latest
     steps:

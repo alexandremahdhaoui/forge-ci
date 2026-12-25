@@ -57,7 +57,7 @@ func TestAPhasedWorkflowThatReportsFailureRendersExactlyOneReportJobThatWaitsOnE
 	assert.NotContains(t, ci, "if: failure()")
 
 	job := reportJob(t, ci)
-	assert.Contains(t, job, "    needs: [self-reconcile, evaluate, check, build, publish]\n    if: always()\n")
+	assert.Contains(t, job, "    needs:\n      - self-reconcile\n      - evaluate\n      - check\n      - build\n      - publish\n    if: always()\n")
 	assert.NotContains(t, job, "container:", "the report job must see a job that died in its image, so it runs in none")
 	assert.NotContains(t, job, "Check out the workspace", "the report job must see a job that died in its checkout, so it checks out nothing")
 }
@@ -70,7 +70,7 @@ func TestAWorkflowWithJobsPerSubstageStillRendersExactlyOneReportJob(t *testing.
 	assert.Equal(t, 1, strings.Count(ci, "\n  report:\n"))
 	assert.Equal(t, 1, strings.Count(ci, "- name: "+reportStep+"\n"))
 	assert.Contains(t, reportJob(t, ci),
-		"    needs: [self-reconcile, evaluate, check-default, build-default, publish-default, publish-dist]\n    if: always()\n")
+		"    needs:\n      - self-reconcile\n      - evaluate\n      - check-default\n      - build-default\n      - publish-default\n      - publish-dist\n    if: always()\n")
 }
 
 func TestAWorkflowThatDoesNotReportFailureRendersNoReportJob(t *testing.T) {

@@ -178,7 +178,7 @@ func TestTheWorkflowFileNameAndBranchAreOverridable(t *testing.T) {
 	}
 
 	require.Contains(t, content, "name: tell-the-factory\n")
-	require.Contains(t, content, "branches: [trunk]")
+	require.Contains(t, content, "    branches:\n      - trunk\n")
 }
 
 // fromEnv defaults to the secret's own name, so the common case names the

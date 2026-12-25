@@ -8,14 +8,17 @@ name: propagate
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
 
 jobs:
   dispatch:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        consumer: [golden-factory, golden-register-consumer]
+        consumer:
+          - golden-factory
+          - golden-register-consumer
     steps:
       - name: Tell ${{ matrix.consumer }}
         run: |
