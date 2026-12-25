@@ -29,6 +29,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
 
 // The release decision, in one place.
@@ -483,7 +484,7 @@ func sameBytes(root string, uploads []artifactcontroller.Upload, previous *relea
 		return false, nil
 	}
 
-	var index artifactcontroller.Index
+	var index registrytypes.Index
 	if err := json.Unmarshal([]byte(previous.Index), &index); err != nil {
 		return false, fmt.Errorf("reading the index %s shipped: %w", previous.Tag, err)
 	}

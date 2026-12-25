@@ -91,6 +91,10 @@ spec:
   type: string
   required: false
   means: Environment variable holding the token the release authenticates with. Defaults to GITHUB_TOKEN.
+- key: signingKeyEnv
+  type: string
+  required: false
+  means: 'Environment variable holding the private Ed25519 key that signs the registry of engines, as the PEM text that openssl genpkey writes. With this key index.json also names the address and the kind of every engine that forge.yaml and forge-dev.yaml of a released repository declare, and the release carries the signature as index.json.sig. The release fails before its first write when the variable is empty, when forge does not know the public half of the key, or when a public release would name an engine of a private repository. Without this key index.json names only programs.'
 - key: assets
   type: list of strings
   required: false

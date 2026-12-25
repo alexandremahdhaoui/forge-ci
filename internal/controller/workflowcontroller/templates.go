@@ -253,8 +253,9 @@ type job struct {
 	// uses names the jobs whose kept files this one brings back, when the
 	// substages it runs declared what they read. Empty with download set
 	// brings back everything the run has kept so far.
-	uses   []string
-	upload bool
+	uses    []string
+	secrets []string
+	upload  bool
 	// gated says the job runs only on proceed: everything after evaluate.
 	gated bool
 	// push says the workflow's push step follows the command, for a
@@ -312,6 +313,7 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				flags: "--phase stages --stage " + stage.Name,
 				needs: append([]string{jobEvaluate}, prev...), gated: true,
 				download: len(prev) > 0, uses: usedJobs(spec, stageUses(stage)), upload: true, push: w.Push,
+				secrets: w.secretsOf(stage.Name),
 			})
 			prev = []string{stage.Name}
 
@@ -348,10 +350,17 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				needs: needs, gated: true,
 				download: len(prev) > 0 || len(sub.Needs) > 0, uses: usedJobs(spec, sub.Uses),
 				upload: true, push: w.Push,
+				secrets: w.secretsOf(stage.Name),
 			})
 		}
 
 		prev = subs
+	}
+
+	for _, given := range w.StageSecrets {
+		if !slices.ContainsFunc(spec.Stages, func(stage citypes.DeclaredStage) bool { return stage.Name == given.Stage }) {
+			return nil, fmt.Errorf("workflow %q: stageSecrets names the stage %q, and the pipeline has no such stage", w.Name, given.Stage)
+		}
 	}
 
 	seen := map[string]bool{}
@@ -371,10 +380,18 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 	return jobs, nil
 }
 
-// stageTitle and substageTitle are what a person reads. A pipeline that
-// declares a display name gets it verbatim; one that declares none gets a
-// title derived from the names it already has, so nothing has to be typed
-// twice to read as words.
+func (w WorkflowSpec) secretsOf(stage string) []string {
+	var secrets []string
+
+	for _, given := range w.StageSecrets {
+		if given.Stage == stage {
+			secrets = append(secrets, given.Secret)
+		}
+	}
+
+	return secrets
+}
+
 func stageTitle(stage citypes.DeclaredStage) string {
 	if stage.DisplayName != "" {
 		return stage.DisplayName
@@ -503,7 +520,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		fmt.Fprintf(b, "\n      - name: %s\n        id: phase\n", j.step)
-		writeCommandEnv(b, w)
+		writeCommandEnv(b, w, j.secrets...)
 		b.WriteString("        run: |\n")
 
 		command := strings.TrimSpace(w.Command) + " " + j.flags
@@ -554,10 +571,8 @@ func tarZ(spec Spec) string {
 	return "z"
 }
 
-// writeCommandEnv renders the env block the command step needs: the
-// token, the workflow's own secret, and the dispatch payload fields.
-func writeCommandEnv(b *strings.Builder, w WorkflowSpec) {
-	if len(w.PayloadEnv) == 0 && !w.Token && w.Secret == "" {
+func writeCommandEnv(b *strings.Builder, w WorkflowSpec, secretsOfStage ...string) {
+	if len(w.PayloadEnv) == 0 && !w.Token && w.Secret == "" && len(secretsOfStage) == 0 {
 		return
 	}
 
@@ -569,6 +584,10 @@ func writeCommandEnv(b *strings.Builder, w WorkflowSpec) {
 
 	if w.Secret != "" {
 		fmt.Fprintf(b, "          %s: ${{ secrets.%s }}\n", w.Secret, w.Secret)
+	}
+
+	for _, secret := range secretsOfStage {
+		fmt.Fprintf(b, "          %s: ${{ secrets.%s }}\n", secret, secret)
 	}
 
 	for _, field := range w.PayloadEnv {

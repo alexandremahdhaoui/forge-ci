@@ -27,6 +27,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -192,11 +193,11 @@ func TestIdenticalBytesConvergeOnThePreviousRelease(t *testing.T) {
 	digest, _, err := fsadapter.Digest(filepath.Join(root, rel))
 	require.NoError(t, err)
 
-	index, err := artifactcontroller.BuildIndex("prev", "", artifactcontroller.Release{Tag: "v0.1.10"},
+	index, err := artifactcontroller.BuildIndex("prev", "", registrytypes.Release{Tag: "v0.1.10"},
 		[]artifactcontroller.UploadDigest{{
 			Upload: artifactcontroller.Upload{Path: rel, Asset: "tool_linux_amd64", Name: "tool", OS: "linux", Arch: "amd64"},
 			Digest: digest, Size: 10,
-		}})
+		}}, nil)
 	require.NoError(t, err)
 
 	f := newFakeEngines(t)

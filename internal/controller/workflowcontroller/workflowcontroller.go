@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,10 +153,13 @@ type WorkflowSpec struct {
 	Content string `json:"content,omitempty"`
 	Header  string `json:"header,omitempty"`
 
-	On         OnSpec   `json:"on,omitzero"`
-	Job        string   `json:"job,omitempty"`
-	StepName   string   `json:"stepName,omitempty"`
-	Secret     string   `json:"secret,omitempty"`
+	On       OnSpec `json:"on,omitzero"`
+	Job      string `json:"job,omitempty"`
+	StepName string `json:"stepName,omitempty"`
+	Secret   string `json:"secret,omitempty"`
+
+	StageSecrets []StageSecret `json:"stageSecrets,omitempty"`
+
 	PayloadEnv []string `json:"payloadEnv,omitempty"`
 	Command    string   `json:"command,omitempty"`
 	Push       bool     `json:"push,omitempty"`
@@ -170,6 +174,27 @@ type WorkflowSpec struct {
 	EventType  string   `json:"eventType,omitempty"`
 	Consumers  []string `json:"consumers,omitempty"`
 	APIBaseURL string   `json:"apiBaseURL,omitempty"`
+}
+
+type StageSecret struct {
+	Stage  string `json:"stage"`
+	Secret string `json:"secret"`
+}
+
+func (s Spec) checkStageSecrets() error {
+	for _, w := range s.Workflows {
+		for _, given := range w.StageSecrets {
+			switch {
+			case w.Kind != KindCommand || s.Jobs == JobsWhole:
+				return fmt.Errorf("workflow %q: stageSecrets gives the secret %s only to the job of the stage %s, so it needs a command workflow and jobs: %s or jobs: %s",
+					w.Name, given.Secret, given.Stage, JobsPerStage, JobsPerSubstage)
+			case !slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == given.Secret }):
+				return fmt.Errorf("workflow %q: stageSecrets names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
+			}
+		}
+	}
+
+	return nil
 }
 
 type RunnerSpec struct {
@@ -288,6 +313,10 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 	case JobsWhole, JobsPerStage, JobsPerSubstage:
 	default:
 		return Spec{}, fmt.Errorf("spec.jobs %q is not %s, %s or %s", s.Jobs, JobsWhole, JobsPerStage, JobsPerSubstage)
+	}
+
+	if err := s.checkStageSecrets(); err != nil {
+		return Spec{}, err
 	}
 
 	if s.Container.Ref != "" && s.Container.File != "" {

@@ -249,6 +249,72 @@ func (_c *MockAPI_EnableWorkflow_Call) RunAndReturn(run func(ctx context.Context
 	return _c
 }
 
+// IsPrivate provides a mock function for the type MockAPI
+func (_mock *MockAPI) IsPrivate(ctx context.Context, repo string) (bool, error) {
+	ret := _mock.Called(ctx, repo)
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsPrivate")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (bool, error)); ok {
+		return returnFunc(ctx, repo)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) bool); ok {
+		r0 = returnFunc(ctx, repo)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, repo)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAPI_IsPrivate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsPrivate'
+type MockAPI_IsPrivate_Call struct {
+	*mock.Call
+}
+
+// IsPrivate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+func (_e *MockAPI_Expecter) IsPrivate(ctx any, repo any) *MockAPI_IsPrivate_Call {
+	return &MockAPI_IsPrivate_Call{Call: _e.mock.On("IsPrivate", ctx, repo)}
+}
+
+func (_c *MockAPI_IsPrivate_Call) Run(run func(ctx context.Context, repo string)) *MockAPI_IsPrivate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPI_IsPrivate_Call) Return(b bool, err error) *MockAPI_IsPrivate_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockAPI_IsPrivate_Call) RunAndReturn(run func(ctx context.Context, repo string) (bool, error)) *MockAPI_IsPrivate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListRuns provides a mock function for the type MockAPI
 func (_mock *MockAPI) ListRuns(ctx context.Context, repo string, workflowFile string, createdAfter time.Time) ([]githubadapter.RunInfo, error) {
 	ret := _mock.Called(ctx, repo, workflowFile, createdAfter)

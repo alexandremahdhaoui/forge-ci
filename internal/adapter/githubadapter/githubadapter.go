@@ -64,6 +64,7 @@ type API interface {
 	ListRuns(ctx context.Context, repo, workflowFile string, createdAfter time.Time) ([]RunInfo, error)
 	// Run answers one run by id.
 	Run(ctx context.Context, repo string, id int64) (RunInfo, error)
+	IsPrivate(ctx context.Context, repo string) (bool, error)
 	// ReleaseByTag answers the release published under a tag, and whether
 	// the repo carries one. Absent is not an error.
 	ReleaseByTag(ctx context.Context, repo, tag string) (Release, bool, error)
@@ -161,6 +162,22 @@ func (c *Client) PublicKey(ctx context.Context, repo string) (string, string, er
 	}
 
 	return out.KeyID, out.Key, nil
+}
+
+func (c *Client) IsPrivate(ctx context.Context, repo string) (bool, error) {
+	var out struct {
+		Private *bool `json:"private"`
+	}
+
+	if err := c.do(ctx, http.MethodGet, "/repos/"+repo, nil, &out); err != nil {
+		return false, fmt.Errorf("asking whether %q is private: %w", repo, err)
+	}
+
+	if out.Private == nil {
+		return false, fmt.Errorf("asking whether %q is private: the answer does not say it", repo)
+	}
+
+	return *out.Private, nil
 }
 
 func (c *Client) SecretExists(ctx context.Context, repo, name string) (bool, error) {

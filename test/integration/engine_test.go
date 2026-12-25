@@ -37,6 +37,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
+	"github.com/alexandremahdhaoui/forge/pkg/enginestart"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
@@ -92,7 +93,7 @@ func repoRoot() string {
 }
 
 func caller() *engineadapter.MCPCaller {
-	return engineadapter.NewMCPCaller("", "test", os.Stderr)
+	return engineadapter.NewMCPCaller("test", os.Stderr)
 }
 
 func TestAManagerRealizesADirectoryOverMCP(t *testing.T) {
@@ -216,7 +217,7 @@ func TestAnUnknownToolIsAnError(t *testing.T) {
 
 func TestAnUnresolvableEngineIsAnError(t *testing.T) {
 	err := caller().Call(context.Background(), "https://example.com/engine", "x", nil, nil)
-	require.ErrorIs(t, err, engineadapter.ErrScheme)
+	require.ErrorIs(t, err, enginestart.ErrScheme)
 }
 
 // TestTheStateEngineLeavesUnrelatedDirtyFilesAlone pins the scoped-commit

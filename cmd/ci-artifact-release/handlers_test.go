@@ -21,6 +21,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,7 +50,6 @@ func TestAssetsResolveAbsolutelyWhateverTheRootLooksLike(t *testing.T) {
 		Path:  filepath.Join("forge-ci", "build", "bin", "ci-artifact-release_linux_amd64"),
 		Asset: "ci-artifact-release_linux_amd64", Name: "ci-artifact-release", OS: "linux", Arch: "amd64",
 	}
-	plan := artifactcontroller.Plan{Version: "v0.1.1", TagName: "v0.1.1"}
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestAssetsResolveAbsolutelyWhateverTheRootLooksLike(t *testing.T) {
 		"a trailing slash": root + "/",
 	} {
 		t.Run(name, func(t *testing.T) {
-			assets, _, err := stageAssets(given, plan, []artifactcontroller.Upload{upload}, "abc")
+			assets, _, err := stageAssets(given, []artifactcontroller.Upload{upload}, "abc", registrytypes.Release{}, signing{})
 			require.NoError(t, err)
 			require.NotEmpty(t, assets)
 

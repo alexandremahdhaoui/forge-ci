@@ -5,7 +5,7 @@ module github.com/alexandremahdhaoui/forge-ci
 go 1.26.5
 
 require (
-	github.com/alexandremahdhaoui/forge v0.58.1-0.20261225111646-736271613b35
+	github.com/alexandremahdhaoui/forge v0.58.2-0.20261225122239-2750e8f4adae
 	github.com/alexandremahdhaoui/forge-revision-spec v0.49.0
 	github.com/cosi-project/runtime v1.16.3
 	github.com/google/go-containerregistry v0.22.0
@@ -174,6 +174,7 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	gotest.tools/v3 v3.5.2 // indirect
 	k8s.io/apiextensions-apiserver v0.37.0 // indirect
 	k8s.io/apiserver v0.37.0 // indirect
 	k8s.io/cli-runtime v0.37.0 // indirect

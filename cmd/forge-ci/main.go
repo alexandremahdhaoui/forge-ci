@@ -35,9 +35,7 @@ import (
 var Version = "dev"
 
 func main() {
-	sourceDir := os.Getenv("FORGE_CI_SOURCE_DIR")
-
-	caller := engineadapter.NewMCPCaller(sourceDir, engineversion.GetEffectiveVersion(Version), os.Stderr)
+	caller := engineadapter.NewMCPCaller(engineversion.GetEffectiveVersion(Version), os.Stderr)
 	git := gitadapter.New(execadapter.New())
 	reconciler, built := reconcilecontroller.New(caller, git, time.Now)
 

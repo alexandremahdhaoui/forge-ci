@@ -39,6 +39,7 @@ engines:
       root: <string>
       apiBaseURL: <string>
       tokenEnv: <string>
+      signingKeyEnv: <string>
       assets: <list of strings>
       ignoreRepos: <list of strings>
 ```

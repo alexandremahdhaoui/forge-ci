@@ -31,7 +31,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
 
 type releaseFake struct {
@@ -255,7 +255,7 @@ func TestAGreenBuildReleasesTheAggregatedDistribution(t *testing.T) {
 	rawIndex, ok := fake.assets["index.json"]
 	require.True(t, ok, "the index must ride the release")
 
-	var index artifactcontroller.Index
+	var index registrytypes.Index
 	require.NoError(t, json.Unmarshal(rawIndex, &index))
 	require.Equal(t, revision, index.Revision)
 	require.Equal(t, "v0.1.0", index.Release.Tag)

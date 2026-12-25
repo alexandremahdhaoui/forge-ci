@@ -98,7 +98,7 @@ func load(t *testing.T) vectors {
 }
 
 func TestEveryStateEngineSatisfiesTheTransportContract(t *testing.T) {
-	caller := engineadapter.NewMCPCaller("", "conformance", os.Stderr)
+	caller := engineadapter.NewMCPCaller("conformance", os.Stderr)
 
 	for _, c := range load(t).Transport {
 		t.Run(c.Case, func(t *testing.T) {

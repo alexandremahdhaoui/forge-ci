@@ -66,6 +66,56 @@ func renderCI(t *testing.T, spec workflowcontroller.Spec) string {
 	return ""
 }
 
+func TestAStageSecretReachesOnlyTheJobsOfItsStage(t *testing.T) {
+	t.Parallel()
+
+	for _, jobs := range []string{workflowcontroller.JobsPerStage, workflowcontroller.JobsPerSubstage} {
+		spec := phasedSpec()
+		spec.Jobs = jobs
+		spec.Workflows[0].StageSecrets = []workflowcontroller.StageSecret{{Stage: "publish", Secret: "SIGNING_KEY"}}
+
+		ci := renderCI(t, spec)
+		publish := strings.Index(ci, "\n  publish")
+		assert.NotContains(t, ci[:publish], "SIGNING_KEY")
+		assert.Contains(t, ci[publish:], "          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}\n")
+	}
+
+	spec := phasedSpec()
+	spec.Workflows[0].StageSecrets = []workflowcontroller.StageSecret{{Stage: "relese", Secret: "SIGNING_KEY"}}
+	_, err := workflowcontroller.RenderAll(spec)
+	require.ErrorContains(t, err, `stageSecrets names the stage "relese", and the pipeline has no such stage`)
+}
+
+func TestAStageSecretNeedsItsDeclarationAndAJobPerStage(t *testing.T) {
+	t.Parallel()
+
+	spec := func(jobs string, secrets []any) map[string]any {
+		return map[string]any{
+			"repo":      "o/r",
+			"jobs":      jobs,
+			"container": map[string]any{"ref": "ghcr.io/o/toolchain:v1"},
+			"workspace": map[string]any{"bootstrapCommand": "forge clone git@github.com:o/r.git ."},
+			"secrets":   secrets,
+			"workflows": []any{map[string]any{
+				"name": "ci", "kind": "command", "secret": "TOKEN", "command": "forge-ci apply",
+				"on":           map[string]any{"events": []any{"member-pushed"}},
+				"stageSecrets": []any{map[string]any{"stage": "release", "secret": "SIGNING_KEY"}},
+			}},
+		}
+	}
+
+	declared := []any{map[string]any{"name": "SIGNING_KEY", "fromEnv": "SIGNING_KEY"}}
+
+	_, err := workflowcontroller.ParseSpec(spec("stage", declared))
+	require.NoError(t, err)
+
+	_, err = workflowcontroller.ParseSpec(spec("whole", declared))
+	require.ErrorContains(t, err, "needs a command workflow and jobs: stage or jobs: substage")
+
+	_, err = workflowcontroller.ParseSpec(spec("stage", nil))
+	require.ErrorContains(t, err, `stageSecrets names the secret "SIGNING_KEY", and the list secrets does not declare it`)
+}
+
 func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 	t.Parallel()
 

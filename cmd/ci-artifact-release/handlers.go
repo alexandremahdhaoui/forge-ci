@@ -18,8 +18,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -29,7 +31,9 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
+	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
 
 // NewHandlers wires the release into the generated tool surface.
@@ -168,6 +172,11 @@ func publish(
 
 	out := citypes.ArtifactOutput{Tagged: []string{}}
 
+	sign, err := signingOf(in.Spec, root, in.Repos)
+	if err != nil {
+		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+	}
+
 	// PREFLIGHT. Everything below reads and nothing writes, so a release
 	// that cannot complete fails before it has touched a remote. golden run
 	// 19 tagged six members and then met a missing asset; the six tags
@@ -236,7 +245,14 @@ func publish(
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
-	assets, index, err := stageAssets(root, plan, uploads, in.Revision)
+	if len(sign.engines) > 0 {
+		if err := refusePrivateRepositories(ctx, api, home, sign.engines); err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
+	}
+
+	assets, index, err := stageAssets(root, uploads, in.Revision,
+		registrytypes.Release{Repo: github + home, Tag: plan.TagName}, sign)
 	if err != nil {
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
@@ -378,11 +394,12 @@ type staged struct {
 // built from the measured digests, never from claims.
 func stageAssets(
 	root string,
-	plan artifactcontroller.Plan,
 	uploads []artifactcontroller.Upload,
 	revision string,
+	release registrytypes.Release,
+	sign signing,
 ) ([]staged, []byte, error) {
-	assets := make([]staged, 0, len(uploads)+1)
+	assets := make([]staged, 0, len(uploads)+2)
 	digests := make([]artifactcontroller.UploadDigest, 0, len(uploads))
 
 	for _, upload := range uploads {
@@ -412,11 +429,18 @@ func stageAssets(
 		digests = append(digests, artifactcontroller.UploadDigest{Upload: upload, Digest: digest, Size: size})
 	}
 
-	index, err := artifactcontroller.BuildIndex(
-		revision, time.Now().UTC().Format(time.RFC3339),
-		artifactcontroller.Release{Tag: plan.TagName}, digests)
+	index, err := artifactcontroller.BuildIndex(revision, time.Now().UTC().Format(time.RFC3339), release, digests, sign.engines)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	files := map[string][]byte{engineregistry.IndexFile: index}
+
+	if sign.key != "" {
+		files[engineregistry.SignatureFile], err = engineregistry.Sign(index, string(sign.key), sign.known)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	staging, err := os.MkdirTemp("", "ci-artifact-release-*")
@@ -424,10 +448,14 @@ func stageAssets(
 		return nil, nil, fmt.Errorf("staging the index: %w", err)
 	}
 
-	indexPath := filepath.Join(staging, "index.json")
-	if err := os.WriteFile(indexPath, index, 0o600); err != nil {
-		return nil, nil, fmt.Errorf("staging the index: %w", err)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		path := filepath.Join(staging, name)
+		if err := os.WriteFile(path, files[name], 0o600); err != nil {
+			return nil, nil, fmt.Errorf("staging %s: %w", name, err)
+		}
+
+		assets = append(assets, staged{Path: path, Name: name})
 	}
 
-	return append(assets, staged{Path: indexPath, Name: "index.json"}), index, nil
+	return assets, index, nil
 }

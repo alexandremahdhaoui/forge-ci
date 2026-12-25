@@ -88,6 +88,40 @@ func TestUploadRefusesAReleaseThatAnsweredNoURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "no upload URL")
 }
 
+func TestIsPrivateReadsTheVisibilityAndRefusesAnAnswerWithoutIt(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/private":
+			_, _ = w.Write([]byte(`{"private":true}`))
+		case "/repos/o/public":
+			_, _ = w.Write([]byte(`{"private":false}`))
+		case "/repos/o/silent":
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := githubadapter.New(srv.Client(), srv.URL, "pat")
+
+	private, err := client.IsPrivate(t.Context(), "o/private")
+	require.NoError(t, err)
+	assert.True(t, private)
+
+	private, err = client.IsPrivate(t.Context(), "o/public")
+	require.NoError(t, err)
+	assert.False(t, private)
+
+	_, err = client.IsPrivate(t.Context(), "o/silent")
+	require.ErrorContains(t, err, "the answer does not say it")
+
+	_, err = client.IsPrivate(t.Context(), "o/absent")
+	require.ErrorIs(t, err, githubadapter.ErrNotFound)
+}
+
 func TestReleaseByTagAnswersAbsentRatherThanFailingBecauseAFirstPublishHasNoRelease(t *testing.T) {
 	t.Parallel()
 
