@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -418,6 +419,10 @@ func (c *Controller) restoreArtifacts(
 				continue
 			}
 
+			if _, err := index.require(run.Engine, config.PortArtifact); err == nil {
+				continue
+			}
+
 			engine, err := index.require(run.Engine, config.PortCompute)
 			if err != nil {
 				return nil, fmt.Errorf("restoring what %s/%s built: %w", stage.Name, run.Substage, err)
@@ -458,8 +463,11 @@ func (c *Controller) artifactsAtHand(
 
 	engine, err := index.require(sub.Engine, config.PortCompute)
 	if err != nil {
-		// A publishing substage has no compute engine and nothing to carry.
-		return true, nil
+		return !slices.ContainsFunc(run.Forge.Artifacts, func(artifact forge.Artifact) bool {
+			_, _, err := fsadapter.Digest(filepath.Join(root, artifact.Location))
+
+			return err != nil
+		}), nil
 	}
 
 	var got citypes.ArtifactGetOutput

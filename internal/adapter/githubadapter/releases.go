@@ -29,29 +29,42 @@ import (
 type Release struct {
 	// ID is what a draft is published by: the tag is not yet a handle
 	// while the release is a draft.
-	ID      int64  `json:"id"`
-	Draft   bool   `json:"draft"`
-	HTMLURL string `json:"html_url"`
+	ID      int64   `json:"id"`
+	TagName string  `json:"tag_name"`
+	Assets  []Asset `json:"assets"`
+	Draft   bool    `json:"draft"`
+	HTMLURL string  `json:"html_url"`
 	// UploadURL is an RFC 6570 template on uploads.github.com, ending in
 	// {?name,label}. It is a different host from the API base, which is why
 	// the client can send to a full URL.
 	UploadURL string `json:"upload_url"`
 }
 
+type Asset struct {
+	Name string `json:"name"`
+}
+
+func (c *Client) LatestRelease(ctx context.Context, repo string) (Release, bool, error) {
+	return c.release(ctx, repo, "latest")
+}
+
 // ReleaseByTag answers the release published under a tag, and whether the
 // repo carries one. Absent is not an error: it is what a first release of a
 // tag looks like, and the caller publishes rather than failing.
 func (c *Client) ReleaseByTag(ctx context.Context, repo, tag string) (Release, bool, error) {
+	return c.release(ctx, repo, "tags/"+url.PathEscape(tag))
+}
+
+func (c *Client) release(ctx context.Context, repo, which string) (Release, bool, error) {
 	var out Release
 
-	err := c.do(ctx, http.MethodGet,
-		fmt.Sprintf("/repos/%s/releases/tags/%s", repo, url.PathEscape(tag)), nil, &out)
+	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/releases/%s", repo, which), nil, &out)
 	if errors.Is(err, ErrNotFound) {
 		return Release{}, false, nil
 	}
 
 	if err != nil {
-		return Release{}, false, fmt.Errorf("reading release %q in %q: %w", tag, repo, err)
+		return Release{}, false, fmt.Errorf("reading the release %s in %q: %w", which, repo, err)
 	}
 
 	return out, true, nil

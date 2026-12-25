@@ -39,7 +39,6 @@ engines:
       root: <string>
       apiBaseURL: <string>
       tokenEnv: <string>
-      signingKeyEnv: <string>
       assets: <list of strings>
       ignoreRepos: <list of strings>
 ```
@@ -71,3 +70,17 @@ REST API, spoken with the token named by spec.tokenEnv against spec.apiBaseURL,
 in the repo spec.repo names. There is no gh path: gh reads whatever token the
 host happens to carry, so it cannot be pointed at the credential the pipeline
 declared, and it is not in every image a job runs in.
+
+forge reads its registry of engines from the releases of forge-self-factory. In
+this repository the engine needs two stages. The first stage writes
+.forge-ci/artifacts/registry/index.json with the address, the kind and the
+programs of every engine, and publishes nothing. The job sign of the workflow
+writes the signature index.json.sig beside this file. The second stage checks the
+signature with the newest public key of forge, compares the registry with the
+programs, and then publishes both files. The engine never sees the private key.
+
+A release of forge-self-factory fails before its first write in these cases. The
+signature is wrong or comes from an old key. A program changed after the signature.
+The release before has no signature although forge expects one. An engine stands in
+a private repository. A program and an engine have one name and come from two
+repositories.

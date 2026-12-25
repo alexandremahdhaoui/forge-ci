@@ -122,6 +122,21 @@ func TestIsPrivateReadsTheVisibilityAndRefusesAnAnswerWithoutIt(t *testing.T) {
 	require.ErrorIs(t, err, githubadapter.ErrNotFound)
 }
 
+func TestTheLatestReleaseNamesItsTagAndItsFiles(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/repos/o/r/releases/latest", r.URL.Path)
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","assets":[{"name":"index.json"},{"name":"index.json.sig"}]}`))
+	}))
+	defer srv.Close()
+
+	latest, found, err := githubadapter.New(srv.Client(), srv.URL, "pat").LatestRelease(t.Context(), "o/r")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, githubadapter.Release{TagName: "v0.2.0", Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}, latest)
+}
+
 func TestReleaseByTagAnswersAbsentRatherThanFailingBecauseAFirstPublishHasNoRelease(t *testing.T) {
 	t.Parallel()
 

@@ -55,7 +55,6 @@ func main() {
 
 			return clidriver.New(os.Stdout, reconciler).
 				WithGitHub(githubFor(git)).
-				WithholdingKeys(caller.Withhold).
 				AlreadyApplying(applying).
 				Run(context.Background(), os.Args[1:])
 		},

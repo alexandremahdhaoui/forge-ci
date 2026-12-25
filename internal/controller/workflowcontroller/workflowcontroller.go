@@ -158,7 +158,7 @@ type WorkflowSpec struct {
 	StepName string `json:"stepName,omitempty"`
 	Secret   string `json:"secret,omitempty"`
 
-	StageSecrets []StageSecret `json:"stageSecrets,omitempty"`
+	Signature SignatureSpec `json:"signature,omitzero"`
 
 	PayloadEnv []string `json:"payloadEnv,omitempty"`
 	Command    string   `json:"command,omitempty"`
@@ -176,23 +176,26 @@ type WorkflowSpec struct {
 	APIBaseURL string   `json:"apiBaseURL,omitempty"`
 }
 
-type StageSecret struct {
+type SignatureSpec struct {
 	Stage  string `json:"stage"`
 	Secret string `json:"secret"`
 }
 
-func (s Spec) checkStageSecrets() error {
+func (s Spec) checkSignatures() error {
 	for _, w := range s.Workflows {
-		for i, given := range w.StageSecrets {
-			switch {
-			case given.Secret == w.Secret || slices.Contains(w.StageSecrets[:i], given):
-				return fmt.Errorf("workflow %q: the stage %q gets the secret %q twice", w.Name, given.Stage, given.Secret)
-			case w.Kind != KindCommand || s.Jobs == JobsWhole:
-				return fmt.Errorf("workflow %q: stageSecrets gives the secret %s only to the job of the stage %s, so it needs a command workflow and jobs: %s or jobs: %s",
-					w.Name, given.Secret, given.Stage, JobsPerStage, JobsPerSubstage)
-			case !slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == given.Secret }):
-				return fmt.Errorf("workflow %q: stageSecrets names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
-			}
+		given := w.Signature
+
+		switch {
+		case given == SignatureSpec{}:
+		case given.Stage == "" || given.Secret == "":
+			return fmt.Errorf("workflow %q: signature needs stage and secret", w.Name)
+		case given.Secret == w.Secret:
+			return fmt.Errorf("workflow %q: every job gets the secret %s, so it cannot be the key of the signature", w.Name, given.Secret)
+		case w.Kind != KindCommand || s.Jobs == JobsWhole:
+			return fmt.Errorf("workflow %q: the signature has its own job, so it needs a command workflow and jobs: %s or jobs: %s",
+				w.Name, JobsPerStage, JobsPerSubstage)
+		case !slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == given.Secret }):
+			return fmt.Errorf("workflow %q: signature names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
 		}
 	}
 
@@ -317,7 +320,7 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		return Spec{}, fmt.Errorf("spec.jobs %q is not %s, %s or %s", s.Jobs, JobsWhole, JobsPerStage, JobsPerSubstage)
 	}
 
-	if err := s.checkStageSecrets(); err != nil {
+	if err := s.checkSignatures(); err != nil {
 		return Spec{}, err
 	}
 

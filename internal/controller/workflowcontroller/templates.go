@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -210,6 +211,7 @@ const (
 	jobSelfReconcile = "self-reconcile"
 	jobEvaluate      = "evaluate"
 	jobStages        = "stages"
+	jobSign          = "sign"
 )
 
 // The two granularities of the stage jobs.
@@ -253,9 +255,8 @@ type job struct {
 	// uses names the jobs whose kept files this one brings back, when the
 	// substages it runs declared what they read. Empty with download set
 	// brings back everything the run has kept so far.
-	uses    []string
-	secrets []string
-	upload  bool
+	uses   []string
+	upload bool
 	// gated says the job runs only on proceed: everything after evaluate.
 	gated bool
 	// push says the workflow's push step follows the command, for a
@@ -300,10 +301,18 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 		prev = []string{jobStages}
 	}
 
-	for _, stage := range spec.Stages {
+	signatureOf := w.Signature.Stage
+
+	for i, stage := range spec.Stages {
 		if stage.Name == jobSelfReconcile || stage.Name == jobEvaluate {
 			return nil, fmt.Errorf("stage %q takes the name of a fixed job; %s and %s are reserved",
 				stage.Name, jobSelfReconcile, jobEvaluate)
+		}
+
+		if i > 0 && spec.Stages[i-1].Name == signatureOf {
+			jobs = append(jobs, job{id: jobSign, needs: append([]string{jobEvaluate}, prev...), gated: true})
+			prev = append(prev, jobSign)
+			signatureOf = ""
 		}
 
 		if spec.Jobs != JobsPerSubstage {
@@ -313,7 +322,6 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				flags: "--phase stages --stage " + stage.Name,
 				needs: append([]string{jobEvaluate}, prev...), gated: true,
 				download: len(prev) > 0, uses: usedJobs(spec, stageUses(stage)), upload: true, push: w.Push,
-				secrets: w.secretsOf(stage.Name),
 			})
 			prev = []string{stage.Name}
 
@@ -350,17 +358,14 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				needs: needs, gated: true,
 				download: len(prev) > 0 || len(sub.Needs) > 0, uses: usedJobs(spec, sub.Uses),
 				upload: true, push: w.Push,
-				secrets: w.secretsOf(stage.Name),
 			})
 		}
 
 		prev = subs
 	}
 
-	for _, given := range w.StageSecrets {
-		if !slices.ContainsFunc(spec.Stages, func(stage citypes.DeclaredStage) bool { return stage.Name == given.Stage }) {
-			return nil, fmt.Errorf("workflow %q: stageSecrets names the stage %q, and the pipeline has no such stage", w.Name, given.Stage)
-		}
+	if signatureOf != "" {
+		return nil, fmt.Errorf("workflow %q: signature names the stage %q, and the pipeline has no such stage in front of another stage", w.Name, signatureOf)
 	}
 
 	seen := map[string]bool{}
@@ -380,16 +385,66 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 	return jobs, nil
 }
 
-func (w WorkflowSpec) secretsOf(stage string) []string {
-	var secrets []string
+func writeSignatureJob(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
+	fmt.Fprintf(b, "  %s:\n    name: Sign the registry of engines\n", j.id)
+	writeList(b, "    ", "needs", j.needs)
+	b.WriteString(strings.NewReplacer(
+		"<stage>", w.Signature.Stage,
+		"<secret>", w.Signature.Secret,
+		"<download>", spec.Actions.DownloadArtifact,
+		"<upload>", spec.Actions.UploadArtifact,
+		"<registry>", citypes.RegistryInArtifactDir,
+		"<runs-on>", spec.RunsOn,
+		"<days>", strconv.Itoa(spec.Carry.Retention),
+		"<repo>", spec.Repo,
+		"<ext>", tarExt(spec),
+		"<evaluate>", jobEvaluate,
+		"<job>", j.id,
+	).Replace(`    if: needs.<evaluate>.outputs.outcome == 'proceed'
+    runs-on: <runs-on>
+    permissions: {}
+    steps:
+      - name: Bring the registry into this job
+        uses: <download>
+        with:
+          pattern: built-${{ github.run_id }}-<stage>*
+          merge-multiple: true
 
-	for _, given := range w.StageSecrets {
-		if given.Stage == stage {
-			secrets = append(secrets, given.Secret)
-		}
-	}
+      - name: Sign the registry with openssl
+        id: sign
+        env:
+          <secret>: ${{ secrets.<secret> }}
+        run: |
+          for archive in built-*<ext>; do
+            if [ -f "$archive" ] && tar -tf "$archive" | grep -x <registry> > found; then
+              tar -xOf "$archive" <registry> > index.json
+            fi
+          done
+          if [ ! -f index.json ]; then
+            echo "the stage <stage> wrote no registry, so nothing waits for a signature"
+            echo signed=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$<secret>" ]; then
+            echo "::error::The secret <secret> is missing, so nothing can sign the registry of engines. Store the private key as the secret <secret> of <repo>."
+            exit 1
+          fi
+          mkdir -p "$(dirname <registry>)"
+          if ! printf '%s\n' "$<secret>" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in index.json -out <registry>.sig; then
+            echo "::error::The secret <secret> holds no private Ed25519 key in the PEM form that openssl genpkey writes."
+            exit 1
+          fi
+          tar -caf built-<job><ext> <registry>.sig
+          echo signed=true >> "$GITHUB_OUTPUT"
 
-	return secrets
+      - name: Keep the signature for the jobs after this one
+        if: steps.sign.outputs.signed == 'true'
+        uses: <upload>
+        with:
+          name: built-${{ github.run_id }}-<job>
+          path: built-<job><ext>
+          retention-days: <days>
+`))
 }
 
 func stageTitle(stage citypes.DeclaredStage) string {
@@ -467,6 +522,12 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 	b.WriteString("\njobs:\n")
 
 	for _, j := range jobs {
+		if j.id == jobSign && w.Signature.Stage != "" {
+			writeSignatureJob(b, spec, w, j)
+
+			continue
+		}
+
 		fmt.Fprintf(b, "  %s:\n", j.id)
 
 		if j.name != "" {
@@ -520,7 +581,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		fmt.Fprintf(b, "\n      - name: %s\n        id: phase\n", j.step)
-		writeCommandEnv(b, w, j.secrets...)
+		writeCommandEnv(b, w)
 		b.WriteString("        run: |\n")
 
 		command := strings.TrimSpace(w.Command) + " " + j.flags
@@ -571,8 +632,8 @@ func tarZ(spec Spec) string {
 	return "z"
 }
 
-func writeCommandEnv(b *strings.Builder, w WorkflowSpec, secretsOfStage ...string) {
-	if len(w.PayloadEnv) == 0 && !w.Token && w.Secret == "" && len(secretsOfStage) == 0 {
+func writeCommandEnv(b *strings.Builder, w WorkflowSpec) {
+	if len(w.PayloadEnv) == 0 && !w.Token && w.Secret == "" {
 		return
 	}
 
@@ -584,10 +645,6 @@ func writeCommandEnv(b *strings.Builder, w WorkflowSpec, secretsOfStage ...strin
 
 	if w.Secret != "" {
 		fmt.Fprintf(b, "          %s: ${{ secrets.%s }}\n", w.Secret, w.Secret)
-	}
-
-	for _, secret := range secretsOfStage {
-		fmt.Fprintf(b, "          %s: ${{ secrets.%s }}\n", secret, secret)
 	}
 
 	for _, field := range w.PayloadEnv {

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -172,9 +173,13 @@ func publish(
 
 	out := citypes.ArtifactOutput{Tagged: []string{}}
 
-	sign, err := signingOf(in.Spec, root, in.Repos)
-	if err != nil {
-		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+	var engines registry
+
+	if isToolchain(home) {
+		engines, err = registryOf(root, plan.TagName, in.Repos)
+		if err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
 	}
 
 	// PREFLIGHT. Everything below reads and nothing writes, so a release
@@ -245,19 +250,54 @@ func publish(
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
-	if len(sign.engines) > 0 {
-		if err := refusePrivateRepositories(ctx, api, home, sign.engines); err != nil {
-			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
-		}
-	}
-
-	assets, index, err := stageAssets(root, uploads, in.Revision,
-		registrytypes.Release{Repo: github + home, Tag: plan.TagName}, sign)
+	assets, digests, err := measure(root, uploads)
 	if err != nil {
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
-	out.Index = string(index)
+	build := func(createdAt string) ([]byte, error) {
+		return artifactcontroller.BuildIndex(in.Revision, createdAt,
+			registrytypes.Release{Repo: github + home, Tag: plan.TagName}, digests, engines.engines)
+	}
+
+	index, err := build(time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+	}
+
+	files := map[string][]byte{engineregistry.IndexFile: index}
+
+	if isToolchain(home) {
+		if err := errors.Join(
+			refuseAnUnsignedReleaseBefore(ctx, api, home),
+			refusePrivateRepositories(ctx, api, home, engines.engines),
+		); err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
+
+		signed, signature, err := engines.signed(in.Revision, build)
+		if err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
+
+		if signature == nil {
+			out.Index = string(index)
+			out.Reason = "the registry of engines waits for its signature in " + engines.file
+
+			return out, engines.write(index)
+		}
+
+		files = map[string][]byte{engineregistry.IndexFile: signed, engineregistry.SignatureFile: signature}
+	}
+
+	out.Index = string(files[engineregistry.IndexFile])
+
+	kept, err := stage(files)
+	if err != nil {
+		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+	}
+
+	assets = append(assets, kept...)
 
 	// WRITES, in the order a crash cannot leave a consumer-visible half:
 	// a draft release with every asset attached, invisible until published;
@@ -389,31 +429,11 @@ type staged struct {
 	Name string
 }
 
-// stageAssets resolves the uploads against the root, digests each one, and
-// writes the distribution index beside them in a staging dir. The index is
-// built from the measured digests, never from claims.
-func stageAssets(
-	root string,
-	uploads []artifactcontroller.Upload,
-	revision string,
-	release registrytypes.Release,
-	sign signing,
-) ([]staged, []byte, error) {
+func measure(root string, uploads []artifactcontroller.Upload) ([]staged, []artifactcontroller.UploadDigest, error) {
 	assets := make([]staged, 0, len(uploads)+2)
 	digests := make([]artifactcontroller.UploadDigest, 0, len(uploads))
 
 	for _, upload := range uploads {
-		// Absolute, not merely joined. An asset is read from disk by this
-		// process, whose working directory is nobody's to promise, so a
-		// path that is still relative here is read against the wrong
-		// directory and the release fails on a file that is sitting there.
-		// Joining is not enough on its own: filepath.Join(".", x) is a
-		// clean relative path and looks correct right up to the point
-		// something else supplies the working directory.
-		//
-		// The driver absolutises the root already. This does not trust
-		// that, because the cost is one syscall and the failure it
-		// prevents lands after the tags are cut.
 		path, err := filepath.Abs(resolveUpload(root, upload.Path))
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolving upload %s: %w", upload.Path, err)
@@ -429,33 +449,25 @@ func stageAssets(
 		digests = append(digests, artifactcontroller.UploadDigest{Upload: upload, Digest: digest, Size: size})
 	}
 
-	index, err := artifactcontroller.BuildIndex(revision, time.Now().UTC().Format(time.RFC3339), release, digests, sign.engines)
-	if err != nil {
-		return nil, nil, err
-	}
+	return assets, digests, nil
+}
 
-	files := map[string][]byte{engineregistry.IndexFile: index}
-
-	if sign.key != "" {
-		files[engineregistry.SignatureFile], err = engineregistry.Sign(index, string(sign.key), sign.known)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-
+func stage(files map[string][]byte) ([]staged, error) {
 	staging, err := os.MkdirTemp("", "ci-artifact-release-*")
 	if err != nil {
-		return nil, nil, fmt.Errorf("staging the index: %w", err)
+		return nil, fmt.Errorf("staging the index: %w", err)
 	}
+
+	var assets []staged
 
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		path := filepath.Join(staging, name)
 		if err := os.WriteFile(path, files[name], 0o600); err != nil {
-			return nil, nil, fmt.Errorf("staging %s: %w", name, err)
+			return nil, fmt.Errorf("staging %s: %w", name, err)
 		}
 
 		assets = append(assets, staged{Path: path, Name: name})
 	}
 
-	return assets, index, nil
+	return assets, nil
 }

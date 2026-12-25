@@ -51,6 +51,9 @@ const (
 	// is written for tar to read.
 	PackMark = ".forge-ci/pack-mark"
 	PackList = ".forge-ci/pack-list"
+
+	RegistryInArtifactDir = "registry/index.json"
+	RegistryFile          = ArtifactDir + "/" + RegistryInArtifactDir
 )
 
 // SemverTag is the tag shape every version rule reads: strict

@@ -66,27 +66,7 @@ func renderCI(t *testing.T, spec workflowcontroller.Spec) string {
 	return ""
 }
 
-func TestAStageSecretReachesOnlyTheJobsOfItsStage(t *testing.T) {
-	t.Parallel()
-
-	for _, jobs := range []string{workflowcontroller.JobsPerStage, workflowcontroller.JobsPerSubstage} {
-		spec := phasedSpec()
-		spec.Jobs = jobs
-		spec.Workflows[0].StageSecrets = []workflowcontroller.StageSecret{{Stage: "publish", Secret: "SIGNING_KEY"}}
-
-		ci := renderCI(t, spec)
-		publish := strings.Index(ci, "\n  publish")
-		assert.NotContains(t, ci[:publish], "SIGNING_KEY")
-		assert.Contains(t, ci[publish:], "          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}\n")
-	}
-
-	spec := phasedSpec()
-	spec.Workflows[0].StageSecrets = []workflowcontroller.StageSecret{{Stage: "relese", Secret: "SIGNING_KEY"}}
-	_, err := workflowcontroller.RenderAll(spec)
-	require.ErrorContains(t, err, `stageSecrets names the stage "relese", and the pipeline has no such stage`)
-}
-
-func TestAStageSecretNeedsItsDeclarationAndAJobPerStage(t *testing.T) {
+func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 	t.Parallel()
 
 	spec := func(jobs string, secrets []any) map[string]any {
@@ -98,8 +78,8 @@ func TestAStageSecretNeedsItsDeclarationAndAJobPerStage(t *testing.T) {
 			"secrets":   secrets,
 			"workflows": []any{map[string]any{
 				"name": "ci", "kind": "command", "secret": "TOKEN", "command": "forge-ci apply",
-				"on":           map[string]any{"events": []any{"member-pushed"}},
-				"stageSecrets": []any{map[string]any{"stage": "release", "secret": "SIGNING_KEY"}},
+				"on":        map[string]any{"events": []any{"member-pushed"}},
+				"signature": map[string]any{"stage": "index", "secret": "SIGNING_KEY"},
 			}},
 		}
 	}
@@ -113,18 +93,17 @@ func TestAStageSecretNeedsItsDeclarationAndAJobPerStage(t *testing.T) {
 	require.ErrorContains(t, err, "needs a command workflow and jobs: stage or jobs: substage")
 
 	_, err = workflowcontroller.ParseSpec(spec("stage", nil))
-	require.ErrorContains(t, err, `stageSecrets names the secret "SIGNING_KEY", and the list secrets does not declare it`)
+	require.ErrorContains(t, err, `signature names the secret "SIGNING_KEY", and the list secrets does not declare it`)
 
-	twice := spec("stage", declared)
-	workflow := twice["workflows"].([]any)[0].(map[string]any)
-	workflow["stageSecrets"] = append(workflow["stageSecrets"].([]any), map[string]any{"stage": "release", "secret": "SIGNING_KEY"})
-	_, err = workflowcontroller.ParseSpec(twice)
-	require.ErrorContains(t, err, `the stage "release" gets the secret "SIGNING_KEY" twice`)
+	shared := spec("stage", []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}})
+	workflow := shared["workflows"].([]any)[0].(map[string]any)
+	workflow["signature"] = map[string]any{"stage": "index", "secret": "TOKEN"}
+	_, err = workflowcontroller.ParseSpec(shared)
+	require.ErrorContains(t, err, "every job gets the secret TOKEN")
 
-	workflow["stageSecrets"] = []any{map[string]any{"stage": "release", "secret": "TOKEN"}}
-	twice["secrets"] = []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
-	_, err = workflowcontroller.ParseSpec(twice)
-	require.ErrorContains(t, err, `the stage "release" gets the secret "TOKEN" twice`)
+	workflow["signature"] = map[string]any{"stage": "index"}
+	_, err = workflowcontroller.ParseSpec(shared)
+	require.ErrorContains(t, err, "signature needs stage and secret")
 }
 
 func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {

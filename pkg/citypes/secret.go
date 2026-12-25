@@ -14,15 +14,9 @@
 
 package citypes
 
-import (
-	"fmt"
-	"os"
-)
+import "os"
 
-const (
-	Redacted      = "[redacted]"
-	SigningKeyEnv = "signingKeyEnv"
-)
+const Redacted = "[redacted]"
 
 type Secret string
 
@@ -31,13 +25,3 @@ func (Secret) String() string { return Redacted }
 func (Secret) GoString() string { return Redacted }
 
 func SecretFromEnv(variable string) Secret { return Secret(os.Getenv(variable)) }
-
-func TakeSecretFromEnv(variable string) (Secret, error) {
-	secret := SecretFromEnv(variable)
-
-	if err := os.Unsetenv(variable); err != nil {
-		return "", fmt.Errorf("removing the variable %s from the environment: %w", variable, err)
-	}
-
-	return secret, nil
-}

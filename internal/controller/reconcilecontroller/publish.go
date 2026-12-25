@@ -16,13 +16,17 @@ package reconcilecontroller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
+
+var ErrUnsigned = errors.New("nothing was published, because the registry has no signature")
 
 // A release is a substage.
 //
@@ -79,6 +83,16 @@ func (c *Controller) publishSubstage(
 		run.Message = "published " + decision.Version
 	}
 
+	if waitsForASignature := !out.Published && out.URL == "" && out.Index != ""; waitsForASignature {
+		if !aLaterStageUses(p, stage.Name, sub.Engine) {
+			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf(
+				"%s: %w: %s. Give the engine %s a stage before this one, and name that stage in the key signature of the workflow",
+				where, ErrUnsigned, out.Reason, sub.Engine)
+		}
+
+		run.Forge = &citypes.ForgeResult{Artifacts: []forge.Artifact{{Name: "registry", Type: "registry", Location: citypes.RegistryFile}}}
+	}
+
 	gates, err := c.evaluateGates(ctx, index, sub, run)
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("%s: %w", where, err)
@@ -91,6 +105,14 @@ func (c *Controller) publishSubstage(
 	}
 
 	return run, false, out, nil
+}
+
+func aLaterStageUses(p config.Pipeline, stage, engine string) bool {
+	at := slices.IndexFunc(p.Stages, func(s config.Stage) bool { return s.Name == stage })
+
+	return slices.ContainsFunc(p.Stages[at+1:], func(later config.Stage) bool {
+		return slices.ContainsFunc(later.Substages, func(sub config.Substage) bool { return sub.Engine == engine })
+	})
 }
 
 // publish hands the revision to one artifact engine and records what came

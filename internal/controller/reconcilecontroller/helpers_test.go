@@ -76,6 +76,8 @@ type fakeEngines struct {
 	reconcileChanged bool
 
 	reconcilePublished bool
+
+	waitsForASignature bool
 }
 
 var plain = reconcilecontroller.Options{}
@@ -211,6 +213,10 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		f.mu.Lock()
 		f.published = append(f.published, input)
 		f.mu.Unlock()
+
+		if f.waitsForASignature {
+			return assign(out, citypes.ArtifactOutput{Reason: "the registry waits for its signature", Index: "{}"})
+		}
 
 		return assign(out, citypes.ArtifactOutput{
 			Published: true,

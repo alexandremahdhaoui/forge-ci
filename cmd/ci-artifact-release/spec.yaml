@@ -73,7 +73,33 @@ notes: 'A dirty revision is refused. It was never proven, so releasing it publis
 
   host happens to carry, so it cannot be pointed at the credential the pipeline
 
-  declared, and it is not in every image a job runs in.'
+  declared, and it is not in every image a job runs in.
+
+
+  forge reads its registry of engines from the releases of forge-self-factory. In
+
+  this repository the engine needs two stages. The first stage writes
+
+  .forge-ci/artifacts/registry/index.json with the address, the kind and the
+
+  programs of every engine, and publishes nothing. The job sign of the workflow
+
+  writes the signature index.json.sig beside this file. The second stage checks the
+
+  signature with the newest public key of forge, compares the registry with the
+
+  programs, and then publishes both files. The engine never sees the private key.
+
+
+  A release of forge-self-factory fails before its first write in these cases. The
+
+  signature is wrong or comes from an old key. A program changed after the signature.
+
+  The release before has no signature although forge expects one. An engine stands in
+
+  a private repository. A program and an engine have one name and come from two
+
+  repositories.'
 spec:
 - key: repo
   type: string
@@ -91,10 +117,6 @@ spec:
   type: string
   required: false
   means: Environment variable holding the token the release authenticates with. Defaults to GITHUB_TOKEN.
-- key: signingKeyEnv
-  type: string
-  required: false
-  means: 'Environment variable holding the private Ed25519 key that signs the registry of engines, as the PEM text that openssl genpkey writes. With this key index.json also names the address and the kind of every engine that forge.yaml and forge-dev.yaml of a released repository declare, and the release carries the signature as index.json.sig. The release fails before its first write when the variable is empty, when forge does not know the public half of the key, or when a public release would name an engine of a private repository. A program and an engine with one name must come from one repository. forge-ci takes the key out of its environment at the start and hands it only to this engine. The repository from which forge reads the registry never releases without this key. In every other repository index.json names only programs when this key is absent.'
 - key: assets
   type: list of strings
   required: false
