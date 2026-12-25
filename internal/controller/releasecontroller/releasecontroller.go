@@ -34,6 +34,8 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 )
 
+const newestCommit = "HEAD"
+
 var (
 	ErrRepo = errors.New("a release needs the repo to publish it in")
 	ErrTag  = errors.New("a release needs the tag to publish")
@@ -77,8 +79,10 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 		return Report{}, ErrSHA
 	}
 
-	if err := c.refuseASignedRelease(ctx, repo, sha); err != nil {
-		return Report{}, fmt.Errorf("publishing %s in %s: %w", tag, repo, err)
+	for _, commit := range []string{sha, newestCommit} {
+		if err := c.refuseASignedRelease(ctx, repo, commit); err != nil {
+			return Report{}, fmt.Errorf("publishing %s in %s: %w", tag, repo, err)
+		}
 	}
 
 	out := Report{}

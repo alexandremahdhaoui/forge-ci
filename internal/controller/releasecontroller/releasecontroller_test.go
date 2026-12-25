@@ -244,8 +244,23 @@ func holding(t *testing.T, repo string, files map[string][]byte, err error) *git
 
 	api := githubadaptermock.NewMockAPI(t)
 	api.EXPECT().FilesNamed(context.Background(), repo, sha, "forge-ci.yaml").Return(files, err).Maybe()
+	api.EXPECT().FilesNamed(context.Background(), repo, "HEAD", "forge-ci.yaml").Return(files, err).Maybe()
 
 	return api
+}
+
+func TestAnOldCommitWithoutTheSignatureIsRefusedWhenTheNewestCommitDeclaresIt(t *testing.T) {
+	t.Parallel()
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().FilesNamed(context.Background(), repo, sha, "forge-ci.yaml").
+		Return(map[string][]byte{"workspace/forge-ci.yaml": pipelineOf("o/another")}, nil).Once()
+	api.EXPECT().FilesNamed(context.Background(), repo, "HEAD", "forge-ci.yaml").
+		Return(map[string][]byte{"workspace/forge-ci.yaml": pipelineOf(repo)}, nil).Once()
+
+	_, err := releasecontroller.New(gitadaptermock.NewMockGit(t), api).Publish(context.Background(), dir, repo, tag, sha)
+	require.ErrorIs(t, err, releasecontroller.ErrSigned)
+	require.ErrorContains(t, err, "at the commit HEAD declares the signature")
 }
 
 func unsignedReleases(t *testing.T) *githubadaptermock.MockAPI {
