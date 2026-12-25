@@ -443,8 +443,8 @@ func (_c *MockFS_Mode_Call) Run(run func(path string)) *MockFS_Mode_Call {
 	return _c
 }
 
-func (_c *MockFS_Mode_Call) Return(fileMode os.FileMode, err error) *MockFS_Mode_Call {
-	_c.Call.Return(fileMode, err)
+func (_c *MockFS_Mode_Call) Return(mode os.FileMode, err error) *MockFS_Mode_Call {
+	_c.Call.Return(mode, err)
 	return _c
 }
 

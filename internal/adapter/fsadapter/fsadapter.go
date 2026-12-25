@@ -27,7 +27,7 @@ type FS interface {
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
 	MkdirAll(path string) error
-	Mode(path string) (os.FileMode, error)
+	Mode(path string) (mode os.FileMode, err error)
 	Chmod(path string, mode os.FileMode) error
 	Exists(path string) (bool, error)
 	IsDir(path string) (bool, error)
