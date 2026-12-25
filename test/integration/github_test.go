@@ -83,14 +83,14 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.releasedTag = in.TagName
 
-		fmt.Fprintf(w, `{"id":1,"draft":true,"html_url":"http://fake/releases/1","upload_url":"http://%s/upload/assets{?name,label}"}`, r.Host)
+		_, _ = fmt.Fprintf(w, `{"id":1,"draft":true,"html_url":"http://fake/releases/1","upload_url":"http://%s/upload/assets{?name,label}"}`, r.Host)
 	case strings.HasSuffix(r.URL.Path, "/releases/1") && r.Method == http.MethodPatch:
-		fmt.Fprint(w, `{"id":1,"draft":false,"html_url":"http://fake/releases/1"}`)
+		_, _ = fmt.Fprint(w, `{"id":1,"draft":false,"html_url":"http://fake/releases/1"}`)
 	case strings.HasPrefix(r.URL.Path, "/upload/assets"):
 		f.uploaded = append(f.uploaded, r.URL.Query().Get("name"))
 		w.WriteHeader(http.StatusCreated)
 	case strings.HasSuffix(r.URL.Path, "/issues") && r.Method == http.MethodGet:
-		fmt.Fprint(w, `[]`)
+		_, _ = fmt.Fprint(w, `[]`)
 	case strings.HasSuffix(r.URL.Path, "/issues"):
 		var in struct {
 			Title string `json:"title"`
@@ -99,9 +99,9 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.issues = append(f.issues, in.Title)
 
-		fmt.Fprint(w, `{"number":1,"html_url":"http://fake/issues/1"}`)
+		_, _ = fmt.Fprint(w, `{"number":1,"html_url":"http://fake/issues/1"}`)
 	case strings.HasSuffix(r.URL.Path, "/actions/secrets/public-key"):
-		fmt.Fprintf(w, `{"key_id":"k1","key":"%s"}`, base64.StdEncoding.EncodeToString(f.pub[:]))
+		_, _ = fmt.Fprintf(w, `{"key_id":"k1","key":"%s"}`, base64.StdEncoding.EncodeToString(f.pub[:]))
 	case strings.Contains(r.URL.Path, "/actions/secrets/") && r.Method == http.MethodGet:
 		if _, ok := f.secrets[filepath.Base(r.URL.Path)]; !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -109,7 +109,7 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		fmt.Fprintf(w, `{"name":"%s"}`, filepath.Base(r.URL.Path))
+		_, _ = fmt.Fprintf(w, `{"name":"%s"}`, filepath.Base(r.URL.Path))
 	case strings.Contains(r.URL.Path, "/actions/secrets/"):
 		var in struct {
 			EncryptedValue string `json:"encrypted_value"`
@@ -126,7 +126,7 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		fmt.Fprint(w, `{"state":"active"}`)
+		_, _ = fmt.Fprint(w, `{"state":"active"}`)
 	case strings.HasSuffix(r.URL.Path, "/enable"):
 		parts := strings.Split(r.URL.Path, "/")
 		f.enabled = append(f.enabled, parts[len(parts)-2])
@@ -140,10 +140,10 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		f.marker = in.Inputs["marker"]
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/runs"):
-		fmt.Fprintf(w, `{"workflow_runs":[{"id":11,"display_title":"run %s","status":"completed","conclusion":"%s","html_url":"http://fake/11"}]}`,
+		_, _ = fmt.Fprintf(w, `{"workflow_runs":[{"id":11,"display_title":"run %s","status":"completed","conclusion":"%s","html_url":"http://fake/11"}]}`,
 			f.marker, f.conclude)
 	case strings.Contains(r.URL.Path, "/actions/runs/"):
-		fmt.Fprintf(w, `{"id":11,"display_title":"run %s","status":"completed","conclusion":"%s","html_url":"http://fake/11"}`,
+		_, _ = fmt.Fprintf(w, `{"id":11,"display_title":"run %s","status":"completed","conclusion":"%s","html_url":"http://fake/11"}`,
 			f.marker, f.conclude)
 	default:
 		w.WriteHeader(http.StatusNotFound)
