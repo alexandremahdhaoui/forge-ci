@@ -50,7 +50,7 @@ func TestTheCheckoutGivesTheTokenToTheHTTPSAddressesOfTheOwnerOnly(t *testing.T)
 
 	var script []string
 
-	for _, line := range strings.Split(ci, "\n") {
+	for _, line := range strings.Split(runBlock(t, ci, "Check out the workspace around this repo"), "\n") {
 		if strings.Contains(line, "git config --global") {
 			script = append(script, strings.ReplaceAll(line, "${{ secrets.FORGE_CI_GITHUB_TOKEN }}", "TOKEN"))
 		}

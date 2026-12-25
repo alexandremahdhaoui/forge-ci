@@ -17,6 +17,7 @@ package workflowcontroller
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strconv"
@@ -92,14 +93,10 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 		job = "run"
 	}
 
-	b.WriteString("\npermissions:\n  contents: write\n")
-
-	if w.ReportFailure {
-		b.WriteString("  issues: write\n")
-	}
-
-	if w.Packages {
-		b.WriteString("  packages: write\n")
+	if spec.Jobs == JobsWhole {
+		b.WriteString("\n" + rightsWithToken("", w.Packages))
+	} else {
+		b.WriteString("\npermissions: {}\n")
 	}
 
 	fmt.Fprintf(&b, "\nconcurrency:\n  group: %s\n  cancel-in-progress: %t\n",
@@ -126,7 +123,7 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 	}
 
 	writeRunsOn(&b, spec, job)
-	writePrelude(&b, spec, w.Secret)
+	writePrelude(&b, spec, w.Secret, false)
 
 	stepName := w.StepName
 	if stepName == "" {
@@ -134,7 +131,7 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 	}
 
 	fmt.Fprintf(&b, "\n      - name: %s\n        id: phase\n", stepName)
-	writeCommandEnv(&b, w)
+	writeCommandEnv(&b, w, true)
 	b.WriteString("        run: |\n")
 	writeCapturedCommand(&b, w.Command, outcomeOutput(jobSelfReconcile, jobEvaluate))
 
@@ -143,7 +140,6 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 			spec.Dir, spec.Ref)
 	}
 
-	writeContentCachesSave(&b, spec)
 	b.WriteString("    outputs:\n      outcome: ${{ steps.phase.outputs.outcome }}\n")
 
 	if err := writeReportJob(&b, spec, w, []string{job}); err != nil {
@@ -184,16 +180,24 @@ func writeOn(b *strings.Builder, on OnSpec) {
 	}
 }
 
-// writePrelude is what every job that builds a workspace does first: the
-// setup actions, the content-keyed caches, the checkout, and the toolchain
-// script with its repos-keyed caches around it. One function, so the whole
-// apply, the phased jobs, the release and the runner cannot drift into one
-// that works and one that does not.
-func writePrelude(b *strings.Builder, spec Spec, secret string) {
+func rightsWithToken(indent string, packages bool) string {
+	rights := indent + "permissions:\n" + indent + "  contents: write\n"
+	if packages {
+		rights += indent + "  packages: write\n"
+	}
+
+	return rights
+}
+
+func writePrelude(b *strings.Builder, spec Spec, secret string, caches bool) {
 	writeSetup(b, spec)
-	writeContentCachesRestore(b, spec)
+
+	if caches {
+		writeContentCachesRestore(b, spec)
+	}
+
 	writeWorkspaceCheckout(b, spec, secret)
-	writeToolchain(b, spec)
+	writeToolchain(b, spec, caches)
 }
 
 // The fixed jobs of one phased apply. Every job stands the workspace up on
@@ -246,60 +250,55 @@ type job struct {
 	step  string
 	flags string
 	needs []string
-	// download says the job brings back what the jobs before it built. A job
-	// that does work in any stage after the first needs it: a stage reads
-	// what the stage before it made, and the substage that publishes reads
-	// all of it. Nothing has been built yet in front of the first stage, so
-	// its jobs skip a step that could only match nothing.
-	download bool
-	// uses names the jobs whose kept files this one brings back, when the
-	// substages it runs declared what they read. Empty with download set
-	// brings back everything the run has kept so far.
-	uses   []string
+
+	uses     []string
+	earlier  []job
+	stage    string
+	substage string
+
+	token     bool
+	publishes bool
+	caches    bool
+
 	upload bool
 	// gated says the job runs only on proceed: everything after evaluate.
 	gated bool
-	// push says the workflow's push step follows the command, for a
-	// pipeline whose stages write into its own checkout.
-	push bool
 	// capture is the phase whose one-word answer this job publishes as its
 	// `outcome` output: the last `<phase>: <word>` line of the report. The
 	// two fixed jobs set it; a stage job answers nothing a later job reads.
 	capture string
 }
 
-// phasedJobs lays the jobs out: the two fixed ones in front, the stage
-// jobs the pipeline names, and the release at the end. With no stage names
-// known - an older core that declares without them - the stages are one
-// job, which is what every phased workflow rendered before names crossed
-// the wire.
 func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
+	if w.Push {
+		return nil, fmt.Errorf("workflow %q: push needs jobs: %s, because a job that only tests or builds has no token to push with", w.Name, JobsWhole)
+	}
+
 	jobs := []job{
 		{
 			id: jobSelfReconcile, name: "Reconcile CI resources",
 			step: "Reconcile CI resources", flags: "--phase " + jobSelfReconcile,
-			capture: jobSelfReconcile,
+			capture: jobSelfReconcile, token: true,
 		},
 		{
 			id: jobEvaluate, name: "Evaluate next steps",
 			step: "Evaluate next steps", flags: "--phase " + jobEvaluate,
-			needs: []string{jobSelfReconcile}, capture: jobEvaluate,
+			needs: []string{jobSelfReconcile}, capture: jobEvaluate, token: true,
 		},
 	}
 
-	// What a stage waits on: every job of the stage in front of it. Empty
-	// while nothing has run, which is what tells the first stage's jobs
-	// they have nothing to bring back.
-	var prev []string
-
 	if len(spec.Stages) == 0 {
-		jobs = append(jobs, job{
+		return append(jobs, job{
 			id: jobStages, name: "Run the stages", step: "Run the stages",
 			flags: "--phase stages",
-			needs: []string{jobEvaluate}, gated: true, download: true, upload: true, push: w.Push,
-		})
-		prev = []string{jobStages}
+			needs: []string{jobEvaluate}, gated: true, upload: true, token: true, publishes: true,
+		}), nil
 	}
+
+	var (
+		prev    []string
+		earlier []job
+	)
 
 	signatureOf := w.Signature.Stage
 
@@ -315,64 +314,56 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 			signatureOf = ""
 		}
 
+		common := job{
+			gated: true, upload: true, earlier: earlier, stage: stage.Name,
+			token: stage.Publishes, publishes: stage.Publishes,
+		}
+
+		var ofStage []job
+
 		if spec.Jobs != JobsPerSubstage {
-			jobs = append(jobs, job{
-				id: stage.Name, name: stageTitle(stage),
-				step:  "Run stage " + stage.Name,
-				flags: "--phase stages --stage " + stage.Name,
-				needs: append([]string{jobEvaluate}, prev...), gated: true,
-				download: len(prev) > 0, uses: usedJobs(spec, stageUses(stage)), upload: true, push: w.Push,
-			})
-			prev = []string{stage.Name}
+			one := common
+			one.id, one.name = stage.Name, stageTitle(stage)
+			one.step = "Run stage " + stage.Name
+			one.flags = "--phase stages --stage " + stage.Name
+			one.needs = append([]string{jobEvaluate}, prev...)
+			one.uses = usedJobs(spec, w.Signature, stageUses(stage))
+			ofStage = append(ofStage, one)
+		} else {
+			for _, sub := range stage.Substages {
+				siblings := make([]string, 0, len(sub.Needs))
+				for _, n := range sub.Needs {
+					siblings = append(siblings, stage.Name+"-"+n)
+				}
 
-			continue
-		}
-
-		// One job per substage, running beside each other, and the stage
-		// after them waiting on all of them.
-		//
-		// There is no job between the two. A stage's promotion used to have
-		// one, and it spent a checkout, a container and a toolchain to write
-		// down an answer the next stage's jobs work out for themselves from
-		// the same run records in seconds. On a pipeline of four stages that
-		// is four whole jobs deciding nothing.
-		subs := make([]string, 0, len(stage.Substages))
-
-		for _, sub := range stage.Substages {
-			id := stage.Name + "-" + sub.Name
-			subs = append(subs, id)
-
-			// What the substage declared it needs, within its own stage,
-			// becomes an edge between the two jobs - and a job that waits
-			// on a sibling downloads too, because the sibling may have
-			// built what it is about to read.
-			needs := append([]string{jobEvaluate}, prev...)
-			for _, n := range sub.Needs {
-				needs = append(needs, stage.Name+"-"+n)
+				one := common
+				one.id, one.name, one.substage = stage.Name+"-"+sub.Name, substageTitle(stage, sub), sub.Name
+				one.step = "Run " + stage.Name + " " + sub.Name
+				one.flags = "--phase stages --stage " + stage.Name + " --substage " + sub.Name
+				one.needs = slices.Concat([]string{jobEvaluate}, prev, siblings)
+				one.uses = dedupe(append(usedJobs(spec, w.Signature, sub.Uses), siblings...))
+				ofStage = append(ofStage, one)
 			}
-
-			jobs = append(jobs, job{
-				id: id, name: substageTitle(stage, sub),
-				step:  "Run " + stage.Name + " " + sub.Name,
-				flags: "--phase stages --stage " + stage.Name + " --substage " + sub.Name,
-				needs: needs, gated: true,
-				download: len(prev) > 0 || len(sub.Needs) > 0, uses: usedJobs(spec, sub.Uses),
-				upload: true, push: w.Push,
-			})
 		}
 
-		prev = subs
+		prev = nil
+		for _, one := range ofStage {
+			prev = append(prev, one.id)
+		}
+
+		jobs = append(jobs, ofStage...)
+		earlier = slices.Concat(earlier, ofStage)
 	}
 
 	if signatureOf != "" {
 		return nil, fmt.Errorf("workflow %q: signature names the stage %q, and the pipeline has no such stage in front of another stage", w.Name, signatureOf)
 	}
 
+	allowCaches(jobs)
+
 	seen := map[string]bool{}
 
 	for i, j := range jobs {
-		// The first stage needs the evaluation twice over: once for its
-		// word and once as the job before it. Once is enough.
 		jobs[i].needs = dedupe(j.needs)
 
 		if seen[j.id] {
@@ -383,6 +374,20 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 	}
 
 	return jobs, nil
+}
+
+func allowCaches(jobs []job) {
+	reachesTheRelease := map[string]bool{}
+
+	for i, j := range slices.Backward(jobs) {
+		if j.token || reachesTheRelease[j.id] {
+			for _, used := range j.uses {
+				reachesTheRelease[used] = true
+			}
+		}
+
+		jobs[i].caches = !j.token && !reachesTheRelease[j.id]
+	}
 }
 
 func writeSignatureJob(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
@@ -468,36 +473,25 @@ func substageTitle(stage citypes.DeclaredStage, sub citypes.DeclaredSubstage) st
 	return stageTitle(stage) + " › " + sub.Name
 }
 
-// stageUses is what a stage's substages declared they read: the union of
-// their uses, or nil when any declared none - that one may read anything,
-// so the stage brings back everything.
 func stageUses(stage citypes.DeclaredStage) []string {
-	out := []string{}
+	var out []string
 
 	for _, sub := range stage.Substages {
-		if len(sub.Uses) == 0 {
-			return nil
-		}
-
 		out = append(out, sub.Uses...)
 	}
 
 	return out
 }
 
-// usedJobs maps <stage>/<substage> pairs to the ids of the jobs that kept
-// their files: the stage's job at stage granularity, the substage's own
-// at substage granularity. The names are what the artifacts were kept
-// under, so the download names exactly them.
-func usedJobs(spec Spec, uses []string) []string {
-	if len(uses) == 0 {
-		return nil
-	}
-
+func usedJobs(spec Spec, signature SignatureSpec, uses []string) []string {
 	ids := make([]string, 0, len(uses))
 
 	for _, u := range uses {
 		stage, sub, _ := strings.Cut(u, "/")
+
+		if stage == signature.Stage {
+			ids = append(ids, jobSign)
+		}
 
 		if spec.Jobs == JobsPerSubstage {
 			ids = append(ids, stage+"-"+sub)
@@ -561,19 +555,31 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 
 		fmt.Fprintf(b, "    runs-on: %s\n", spec.RunsOn)
 
+		if j.token {
+			b.WriteString(rightsWithToken("    ", w.Packages && j.publishes))
+		} else {
+			b.WriteString("    permissions: {}\n")
+		}
+
 		if spec.image != "" {
 			fmt.Fprintf(b, "    container:\n      image: %s\n", spec.image)
 		}
 
 		b.WriteString("    steps:\n")
 
-		writePrelude(b, spec, w.Secret)
+		if j.token {
+			writePrelude(b, spec, w.Secret, j.caches)
+		} else {
+			writeMembersRestore(b, spec)
+			writePrelude(b, spec, "", j.caches)
+		}
 
-		if j.download {
-			if len(j.uses) == 0 {
-				fmt.Fprintf(b, "\n      - name: Bring back what the jobs before this one built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-*\n          merge-multiple: true\n          path: %s\n", spec.Actions.DownloadArtifact, carriedDir)
-			}
+		for _, before := range j.earlier {
+			fmt.Fprintf(b, "\n      - name: Bring back the record of %s\n        uses: %s\n        with:\n          name: record-${{ github.run_id }}-%s\n          path: %s\n",
+				before.id, spec.Actions.DownloadArtifact, before.id, recordDirectory(before))
+		}
 
+		if len(j.uses) > 0 {
 			for _, used := range j.uses {
 				fmt.Fprintf(b, "\n      - name: Bring back what %s built\n        uses: %s\n        with:\n          pattern: built-${{ github.run_id }}-%s\n          merge-multiple: true\n          path: %s\n", used, spec.Actions.DownloadArtifact, used, carriedDir)
 			}
@@ -586,7 +592,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 		}
 
 		fmt.Fprintf(b, "\n      - name: %s\n        id: phase\n", j.step)
-		writeCommandEnv(b, w)
+		writeCommandEnv(b, w, j.token)
 		b.WriteString("        run: |\n")
 
 		command := strings.TrimSpace(w.Command) + " " + j.flags
@@ -610,13 +616,90 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 			fmt.Fprintf(b, "\n      - name: Keep what this job built for the jobs after it\n        if: steps.pack.outputs.packed == 'true'\n        uses: %s\n        with:\n          name: built-${{ github.run_id }}-%s\n          path: %s/built-%s%s\n          retention-days: %d\n", spec.Actions.UploadArtifact, j.id, carriedDir, j.id, tarExt(spec), spec.Carry.Retention)
 		}
 
-		if j.push {
-			fmt.Fprintf(b, "\n      - name: Push what the pipeline wrote\n        run: |\n          cd %s\n          git push origin HEAD:%s\n",
-				spec.Dir, spec.Ref)
+		if j.stage != "" {
+			path := recordDirectory(j)
+			if j.substage != "" {
+				path += "/" + j.substage + ".json"
+			}
+
+			fmt.Fprintf(b, "\n      - name: Keep the record of this job\n        uses: %s\n        with:\n          name: record-${{ github.run_id }}-%s\n          path: %s\n          include-hidden-files: true\n          if-no-files-found: error\n          retention-days: %d\n",
+				spec.Actions.UploadArtifact, j.id, path, spec.Carry.Retention)
 		}
 
-		writeContentCachesSave(b, spec)
+		if j.id == jobEvaluate && slices.ContainsFunc(jobs, func(other job) bool { return !other.token && other.id != jobSign }) {
+			writeMembersKeep(b, spec)
+		}
+
+		if j.caches {
+			writeContentCachesSave(b, spec)
+		}
 	}
+}
+
+func recordDirectory(j job) string {
+	return citypes.RecordDir + "/${{ needs." + jobEvaluate + ".outputs.revision }}/" + j.stage
+}
+
+const (
+	membersDir      = citypes.MembersDir
+	membersArchive  = membersDir + ".tar"
+	privateRepoOnly = "github.event.repository.private"
+)
+
+func writeMembersKeep(b *strings.Builder, spec Spec) {
+	b.WriteString(strings.NewReplacer(
+		"<private>", privateRepoOnly, "<members>", membersDir, "<archive>", membersArchive,
+		"<upload>", spec.Actions.UploadArtifact, "<days>", strconv.Itoa(spec.Carry.Retention),
+	).Replace(`
+      - name: Pack the private members for the jobs without a token
+        if: <private> && steps.phase.outputs.outcome == 'proceed'
+        run: |
+          for member in */; do
+            [ -e "${member}.git" ] || continue
+            address=$(git -C "$member" config --get remote.origin.url)
+            name=${address#*github.com[:/]}
+            git clone --quiet --mirror "$member" "<members>/${name%.git}.git"
+          done
+          tar -cf <archive> -C <members> .
+
+      - name: Keep the private members for the jobs without a token
+        if: <private> && steps.phase.outputs.outcome == 'proceed'
+        uses: <upload>
+        with:
+          name: members-${{ github.run_id }}
+          path: <archive>
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: <days>
+`))
+}
+
+func writeMembersRestore(b *strings.Builder, spec Spec) {
+	b.WriteString(strings.NewReplacer(
+		"<private>", privateRepoOnly, "<members>", membersDir, "<archive>", membersArchive,
+		"<download>", spec.Actions.DownloadArtifact, "<directory>", path.Dir(membersArchive),
+	).Replace(`
+      - name: Bring back the private members
+        if: <private>
+        uses: <download>
+        with:
+          name: members-${{ github.run_id }}
+          path: <directory>
+
+      - name: Read every member without a token
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          if [ -f <archive> ]; then
+            mkdir -p <members>
+            tar --no-same-owner -xf <archive> -C <members>
+            for member in <members>/*/*.git; do
+              name=${member#<members>/}
+              for address in git@github.com: https://github.com/; do
+                git config --global --add url."file://$PWD/${member%.git}".insteadOf "$address${name%.git}"
+              done
+            done
+          fi
+`))
 }
 
 // tarExt is the carried tarball's extension, and tarZ the tar flag that
@@ -637,18 +720,20 @@ func tarZ(spec Spec) string {
 	return "z"
 }
 
-func writeCommandEnv(b *strings.Builder, w WorkflowSpec) {
-	if len(w.PayloadEnv) == 0 && !w.Token && w.Secret == "" {
+func writeCommandEnv(b *strings.Builder, w WorkflowSpec, secrets bool) {
+	builtIn, secret := w.Token && secrets, w.Secret != "" && secrets
+
+	if len(w.PayloadEnv) == 0 && !builtIn && !secret {
 		return
 	}
 
 	b.WriteString("        env:\n")
 
-	if w.Token {
+	if builtIn {
 		b.WriteString("          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")
 	}
 
-	if w.Secret != "" {
+	if secret {
 		fmt.Fprintf(b, "          %s: ${{ secrets.%s }}\n", w.Secret, w.Secret)
 	}
 
@@ -714,6 +799,8 @@ func writeReportJob(b *strings.Builder, spec Spec, w WorkflowSpec, needs []strin
 	writeList(b, "    ", "needs", needs)
 	fmt.Fprintf(b, `    if: always()
     runs-on: %s
+    permissions:
+      issues: write
     steps:
       - name: Report the result of this run
         env:
@@ -867,11 +954,7 @@ permissions:
 `, w.Name)
 
 	writeRunsOn(&b, spec, "release")
-	writePrelude(&b, spec, w.Secret)
-
-	// --dir is this repo's checkout inside the workspace, not the workspace
-	// root, because the root is not a repo and the tag belongs on the repo
-	// the workflow lives in.
+	writePrelude(&b, spec, w.Secret, false)
 	fmt.Fprintf(&b, `
       - name: Publish the release
         env:
@@ -881,8 +964,6 @@ permissions:
         run: |
           forge-ci release --repo "$GITHUB_REPOSITORY" --dir %s --tag "$TAG" --sha "$SHA"
 `, spec.Dir)
-
-	writeContentCachesSave(&b, spec)
 
 	return b.String()
 }
@@ -914,7 +995,7 @@ permissions:
   contents: write
 `, spec.Runner.Name)
 	writeRunsOn(&b, spec, "run")
-	writePrelude(&b, spec, spec.Runner.Secret)
+	writePrelude(&b, spec, spec.Runner.Secret, false)
 	b.WriteString(`
       - name: Run the targets
         run: |
@@ -925,7 +1006,6 @@ permissions:
 	}
 
 	b.WriteString("          ${{ inputs.script }}\n")
-	writeContentCachesSave(&b, spec)
 
 	return b.String()
 }
@@ -1132,8 +1212,11 @@ func writeRunsOn(b *strings.Builder, spec Spec, job string) {
 // step goes rather than being emitted empty: a `run: |` with nothing under it
 // is not valid YAML. A repos-keyed cache still renders around the place the
 // script would be.
-func writeToolchain(b *strings.Builder, spec Spec) {
-	caches := cachesKeyed(spec, CacheKeyRepos)
+func writeToolchain(b *strings.Builder, spec Spec, allowed bool) {
+	var caches []CacheSpec
+	if allowed {
+		caches = cachesKeyed(spec, CacheKeyRepos)
+	}
 
 	for _, cache := range caches {
 		writeReposCacheRestore(b, spec, cache)

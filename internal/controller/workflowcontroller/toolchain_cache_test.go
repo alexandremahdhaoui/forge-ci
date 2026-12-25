@@ -47,7 +47,7 @@ func TestAReposCacheWrapsTheScriptAndIsKeyedOnTheDeclaredRepos(t *testing.T) {
 	})
 	spec.Caches = &caches
 
-	ci := renderCI(t, spec)
+	ci := jobsOf(t, spec)["check"].text
 
 	restore := strings.Index(ci, "      - name: Restore the toolchain\n")
 	install := strings.Index(ci, "      - name: Install the toolchain from the workspace\n")

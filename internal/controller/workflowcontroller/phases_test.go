@@ -34,7 +34,10 @@ func phasedSpec() workflowcontroller.Spec {
 		Stages: []citypes.DeclaredStage{
 			{Name: "check", Substages: []citypes.DeclaredSubstage{{Name: "default"}}},
 			{Name: "build", Substages: []citypes.DeclaredSubstage{{Name: "default"}}},
-			{Name: "publish", Substages: []citypes.DeclaredSubstage{{Name: "default"}, {Name: "dist"}}},
+			{Name: "publish", Publishes: true, Substages: []citypes.DeclaredSubstage{
+				{Name: "default", Uses: []string{"build/default"}},
+				{Name: "dist", Uses: []string{"build/default"}},
+			}},
 		},
 		Workflows: []workflowcontroller.WorkflowSpec{{
 			Name: "ci",
@@ -103,7 +106,7 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 	workflow := shared["workflows"].([]any)[0].(map[string]any)
 	workflow["signature"] = map[string]any{"stage": "index", "secret": "TOKEN"}
 	_, err = workflowcontroller.ParseSpec(shared)
-	require.ErrorContains(t, err, "every job gets the secret TOKEN")
+	require.ErrorContains(t, err, "every job that publishes gets the secret TOKEN")
 
 	workflow["signature"] = map[string]any{"stage": "index"}
 	_, err = workflowcontroller.ParseSpec(shared)
@@ -137,7 +140,7 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 		"forge-ci apply --config forge-ci.yaml --root . --phase stages --stage publish --revision ${{ needs.evaluate.outputs.revision }}\n",
 		"name: built-${{ github.run_id }}-check\n",
 		"name: built-${{ github.run_id }}-publish\n",
-		"pattern: built-${{ github.run_id }}-*\n          merge-multiple: true\n",
+		"pattern: built-${{ github.run_id }}-build\n          merge-multiple: true\n",
 		"path: .forge-ci/carried\n",
 		"find .forge-ci/artifacts -type f -newer .forge-ci/pack-mark -printf '%P\\n' > .forge-ci/pack-list",
 		"tar -czf .forge-ci/carried/built-build.tar.gz -C .forge-ci/artifacts -T .forge-ci/pack-list",
@@ -153,10 +156,10 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 
 	assert.Equal(t, 5, strings.Count(ci, "image: ghcr.io/o/toolchain:v1"))
 	assert.Equal(t, 5, strings.Count(ci, "forge clone git@github.com:o/r.git ."))
-	assert.Equal(t, 3, strings.Count(ci, "uses: actions/upload-artifact@v7"))
-	assert.Equal(t, 2, strings.Count(ci, "uses: actions/download-artifact@v8"))
+	assert.Equal(t, 3, strings.Count(ci, "name: built-"))
+	assert.Equal(t, 1, strings.Count(ci, "pattern: built-"))
 	first := ci[strings.Index(ci, "  check:\n"):strings.Index(ci, "  build:\n")]
-	assert.NotContains(t, first, "download-artifact")
+	assert.NotContains(t, first, "pattern: built-")
 	assert.NotContains(t, ci, "--phase release")
 	assert.NotContains(t, ci, "Install the toolchain")
 	assert.Equal(t, 1, strings.Count(ci, "jobs:\n"))
@@ -193,12 +196,10 @@ func TestJobsPerSubstageWaitOnEverySubstageOfTheStageBefore(t *testing.T) {
 	// Two fixed jobs and one per substage. Nothing else.
 	assert.Equal(t, 6, strings.Count(ci, "runs-on: ubuntu-latest"))
 
-	// All four substage jobs upload; the three in stages after the first
-	// download, and the first has nothing in front of it to bring back.
-	assert.Equal(t, 4, strings.Count(ci, "uses: actions/upload-artifact@v7"))
-	assert.Equal(t, 3, strings.Count(ci, "uses: actions/download-artifact@v8"))
+	assert.Equal(t, 4, strings.Count(ci, "name: built-"))
+	assert.Equal(t, 2, strings.Count(ci, "pattern: built-"))
 	firstStage := ci[strings.Index(ci, "  check-default:"):strings.Index(ci, "  build-default:")]
-	assert.NotContains(t, firstStage, "download-artifact")
+	assert.NotContains(t, firstStage, "pattern: built-")
 	assert.Equal(t, 6, strings.Count(ci, "forge clone git@github.com:o/r.git ."))
 }
 
@@ -237,8 +238,8 @@ func TestASubstageNeedRendersAsAnEdgeBetweenItsJobs(t *testing.T) {
 	// The first substage has nothing to bring back; the two that wait on a
 	// sibling do, even though no stage runs before this one.
 	first := ci[strings.Index(ci, "  release-artifacts:"):strings.Index(ci, "  release-container:")]
-	assert.NotContains(t, first, "download-artifact")
-	assert.Equal(t, 2, strings.Count(ci, "uses: actions/download-artifact@v8"))
+	assert.NotContains(t, first, "pattern: built-")
+	assert.Equal(t, 2, strings.Count(ci, "pattern: built-"))
 }
 
 // With no stage names handed in - an older core - the stages are one job,
@@ -368,38 +369,21 @@ func TestAJobIsTitledByTheFactoryWhenTheFactorySaysSo(t *testing.T) {
 	}
 }
 
-// A substage that declared what it reads brings back the tarballs of exactly
-// the jobs that kept them, by name: the stage's job at stage granularity,
-// the substage's own at substage granularity. One that declared nothing
-// keeps the pattern over everything the run kept.
 func TestAUsesDeclarationBringsBackOnlyTheJobsItNamed(t *testing.T) {
 	t.Parallel()
 
 	spec := phasedSpec()
-	spec.Stages[2].Substages = []citypes.DeclaredSubstage{
-		{Name: "default", Uses: []string{"build/default"}},
-		{Name: "dist", Uses: []string{"build/default"}},
-	}
-
 	ci := renderCI(t, spec)
 	publish := ci[strings.Index(ci, "  publish:"):]
 	assert.Contains(t, publish, "- name: Bring back what build built\n        uses: actions/download-artifact@v8\n        with:\n          pattern: built-${{ github.run_id }}-build\n")
-	assert.NotContains(t, publish, "pattern: built-${{ github.run_id }}-*")
+	assert.NotContains(t, publish, "pattern: built-${{ github.run_id }}-check\n")
 
 	build := ci[strings.Index(ci, "  build:"):strings.Index(ci, "  publish:")]
-	assert.Contains(t, build, "pattern: built-${{ github.run_id }}-*", "a substage that declared nothing reads everything")
+	assert.NotContains(t, build, "pattern: built-", "a substage that names nothing reads nothing")
 
 	spec.Jobs = workflowcontroller.JobsPerSubstage
 	ci = renderCI(t, spec)
 	assert.Contains(t, ci, "pattern: built-${{ github.run_id }}-build-default\n")
-
-	// One substage of the stage declared nothing, so at stage granularity
-	// the stage reads everything.
-	spec.Jobs = workflowcontroller.JobsPerStage
-	spec.Stages[2].Substages[1].Uses = nil
-	ci = renderCI(t, spec)
-	publish = ci[strings.Index(ci, "  publish:"):]
-	assert.Contains(t, publish, "pattern: built-${{ github.run_id }}-*")
 }
 
 // Every literal the renderer used to hold is the spec's now, and a spec

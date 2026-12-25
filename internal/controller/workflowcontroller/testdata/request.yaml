@@ -18,7 +18,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: ${{ github.workflow }}
@@ -31,15 +30,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
-
-      - name: Restore the tool store
-        id: tool-store
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/forge
-          key: tool-store-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: |
-            tool-store-${{ runner.os }}-
 
       - name: Check out the workspace around this repo
         run: |
@@ -78,20 +68,6 @@ jobs:
           ); echo "$?" > "$RUNNER_TEMP/phase.status"; } | tee "$RUNNER_TEMP/phase.out"
           echo "outcome=$(sed -n -e 's/^self-reconcile: //p' -e 's/^evaluate: //p' "$RUNNER_TEMP/phase.out" | tail -n 1)" >> "$GITHUB_OUTPUT"
           exit "$(cat "$RUNNER_TEMP/phase.status")"
-
-      - name: Name the tool store by its content
-        id: tool-store-key
-        if: always()
-        run: |
-          echo "key=$(find ~/.cache/forge -mindepth 1 -maxdepth 4 2>/dev/null | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          echo "present=$([ -d ~/.cache/forge ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Save the tool store
-        if: always() && steps.tool-store-key.outputs.present == 'true' && steps.tool-store.outputs.cache-matched-key != format('tool-store-{0}-{1}', runner.os, steps.tool-store-key.outputs.key)
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/forge
-          key: tool-store-${{ runner.os }}-${{ steps.tool-store-key.outputs.key }}
     outputs:
       outcome: ${{ steps.phase.outputs.outcome }}
 
@@ -101,6 +77,8 @@ jobs:
       - file
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      issues: write
     steps:
       - name: Report the result of this run
         env:
