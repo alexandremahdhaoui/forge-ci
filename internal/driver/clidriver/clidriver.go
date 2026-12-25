@@ -112,7 +112,7 @@ func (d *Driver) verify(args []string) error {
 	}
 
 	if *digests == "" || fs.NArg() == 0 {
-		return errors.New("usage: forge-ci verify --digests FILE PATH...")
+		return errors.New("usage: forge-ci verify --digests FILE PATH [PATH...]")
 	}
 
 	if d.verifier == nil {

@@ -27,7 +27,6 @@ import (
 const (
 	imageOpenSSL = "alpine/openssl:3.5.10@sha256:72ac6c059a033219aa3360ed623af5f77e875f03e8ed652c6a122b40c940e272"
 
-	signedDir   = ".forge-ci/signed"
 	digestsFile = "SHA256SUMS"
 
 	homeOfTheBuild = "/tmp/home-of-the-build"
@@ -66,7 +65,7 @@ func (s Spec) checkSignature(w WorkflowSpec) error {
 	return nil
 }
 
-func signedDirectory(j job) string { return path.Join(signedDir, j.id) }
+func signedDirectory(j job) string { return path.Join(citypes.SignedDir, j.id) }
 
 func archiveOf(spec Spec, j job) string { return path.Join(carriedDir, "built-"+j.id+tarExt(spec)) }
 

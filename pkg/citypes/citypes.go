@@ -54,6 +54,7 @@ const (
 
 	RecordDir  = ".forge-ci/records"
 	MembersDir = ".forge-ci/members"
+	SignedDir  = ".forge-ci/signed"
 
 	RegistryInArtifactDir = "registry/index.json"
 	RegistryFile          = ArtifactDir + "/" + RegistryInArtifactDir
