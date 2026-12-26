@@ -143,8 +143,10 @@ func TestTheCachesOfTheBuildAreGoneBeforeTheArchiveNeedsTheirDiskSpace(t *testin
 	job.writes(".forge-ci/pack-mark", "")
 	job.writes(".forge-ci/artifacts/program", "x")
 	job.writes("home/.cache/modules/package/file.go", "x")
+	job.writes("home/.cache/closed/file", "x")
 	job.writes("home/go/bin/forge-ci", "x")
 	require.NoError(t, os.Chmod(filepath.Join(job.directory, "home/.cache/modules/package"), 0o500))
+	require.NoError(t, os.Chmod(filepath.Join(job.directory, "home/.cache/closed"), 0o000))
 
 	step := packStepOfTheBuild(t)
 	require.Less(t, strings.Index(step.Run, " rm -rf "), strings.Index(step.Run, "\ntar -cf "))

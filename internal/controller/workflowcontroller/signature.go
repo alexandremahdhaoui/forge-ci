@@ -36,7 +36,7 @@ const (
 	homeOfTheBuild = "/tmp/home-of-the-build"
 	removeCaches   = `[ "$(realpath -m ` + homeOfTheBuild + `/.cache)" = ` + homeOfTheBuild + `/.cache ] || { echo "::error::Packing failed: the cache of the build is outside of ` + homeOfTheBuild + `"; exit 1; }
 if [ -d ` + homeOfTheBuild + `/.cache ]; then
-  chmod -R u+w ` + homeOfTheBuild + `/.cache
+  chmod -R u+rwX ` + homeOfTheBuild + `/.cache
   rm -rf ` + homeOfTheBuild + `/.cache
 fi`
 	asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
