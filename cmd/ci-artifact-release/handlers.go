@@ -195,7 +195,7 @@ func publish(
 		}, err
 	}
 
-	if isToolchain(home) && !engines.hasSignatures() {
+	if isToolchain(home) && !engines.hasSignature() {
 		_, build, err := assemble()
 		if err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
@@ -283,7 +283,7 @@ func publish(
 		files = map[string][]byte{engineregistry.IndexFile: index}
 	} else {
 		if err := errors.Join(
-			refuseAnUnsignedReleaseBefore(ctx, api, home, engines.known),
+			refuseAnUnsignedReleaseBefore(ctx, api, home),
 			refusePrivateRepositories(ctx, api, home, engines.engines),
 		); err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)

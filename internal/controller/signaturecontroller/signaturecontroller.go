@@ -15,7 +15,6 @@
 package signaturecontroller
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"path"
@@ -56,7 +55,7 @@ func (c *Controller) Verify(digests string, paths []string) error {
 		return fmt.Errorf("verifying %s: %w", digests, err)
 	}
 
-	if !ed25519.Verify(known.Newest().Ed25519[0], signed, signature) {
+	if !known.SigningKey().Verify(signed, signature) {
 		return fmt.Errorf("verifying %s: %w", digests, ErrSignature)
 	}
 

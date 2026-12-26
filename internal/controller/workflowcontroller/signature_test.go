@@ -198,7 +198,13 @@ func (j buildJob) signs(key string) (string, error) {
 }
 
 func TestTheSignatureProvesTheFilesTheRecordAndTheRegistry(t *testing.T) {
-	key := registrytest.NewKey(t)
+	t.Run("ML-DSA-65", func(t *testing.T) { provesEveryFile(t, registrytest.NewKey(t)) })
+	t.Run("Ed25519", func(t *testing.T) { provesEveryFile(t, registrytest.NewEd25519Key(t)) })
+}
+
+func provesEveryFile(t *testing.T, key registrytest.Key) {
+	t.Helper()
+
 	job := finishedBuild(t)
 
 	output, err := job.signs(key.Private)
@@ -209,7 +215,7 @@ func TestTheSignatureProvesTheFilesTheRecordAndTheRegistry(t *testing.T) {
 	signature, err := os.ReadFile(filepath.Join(job.directory, ".forge-ci/signed/build/index.json.sig"))
 	require.NoError(t, err)
 
-	index, err := engineregistry.Open(registry, map[string][]byte{engineregistry.SignatureFile: signature}, key.PublicKeys)
+	index, err := engineregistry.Open(registry, signature, key.PublicKeys)
 	require.NoError(t, err)
 	require.Equal(t, "abc", index.Revision)
 
@@ -252,7 +258,7 @@ func TestAMissingOrBrokenKeyFailsWithItsNameAndNeverAppearsInTheLog(t *testing.T
 
 	for key, want := range map[string]string{
 		"": "Signing failed: secret SIGNING_KEY of o/r is missing",
-		"-----BEGIN PRIVATE KEY-----\nU0VDUkVU\n-----END PRIVATE KEY-----": "Signing failed: secret SIGNING_KEY of o/r is not an Ed25519 private key in PEM format",
+		"-----BEGIN PRIVATE KEY-----\nU0VDUkVU\n-----END PRIVATE KEY-----": "Signing failed: secret SIGNING_KEY of o/r is not a private key in PEM format",
 	} {
 		output, err := finishedBuild(t).signs(key)
 		require.Error(t, err)

@@ -52,12 +52,12 @@ func signedFiles(t *testing.T, key registrytest.Key) {
 
 	list := fmt.Sprintf("%x  %s\n%x  %s/unit.json\n", sha256.Sum256([]byte("programs")), archive, sha256.Sum256([]byte("{}")), records)
 	write(t, digests, list)
-	write(t, digests+".sig", string(key.Sign(t, []byte(list))[engineregistry.SignatureFile]))
+	write(t, digests+".sig", string(key.Sign(t, []byte(list))))
 }
 
-func TestVerifyAcceptsOnlyTheExactFilesThatTheNewestKeySigned(t *testing.T) {
-	key, old := registrytest.NewKey(t), registrytest.NewKey(t)
-	known := engineregistry.Keys{Ed25519: append(key.PublicKeys.Ed25519, old.PublicKeys.Ed25519...)}
+func TestVerifyAcceptsOnlyTheExactFilesThatTheFirstKeySigned(t *testing.T) {
+	key, second := registrytest.NewKey(t), registrytest.NewEd25519Key(t)
+	known := append(key.PublicKeys, second.PublicKeys...)
 
 	for name, test := range map[string]struct {
 		key    registrytest.Key
@@ -66,7 +66,7 @@ func TestVerifyAcceptsOnlyTheExactFilesThatTheNewestKeySigned(t *testing.T) {
 		says   string
 	}{
 		"unchanged files": {key: key, change: func(*testing.T) {}},
-		"an old key":      {key: old, change: func(*testing.T) {}, want: signaturecontroller.ErrSignature},
+		"the second key":  {key: second, change: func(*testing.T) {}, want: signaturecontroller.ErrSignature},
 		"a changed list": {
 			key: key, change: func(t *testing.T) { write(t, digests, "") }, want: signaturecontroller.ErrSignature,
 		},

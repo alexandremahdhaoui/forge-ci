@@ -113,9 +113,7 @@ func sign(t *testing.T, file string, key registrytest.Key) {
 	index, err := os.ReadFile(file)
 	require.NoError(t, err)
 
-	for name, signature := range key.Sign(t, index) {
-		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(file), name), signature, 0o600))
-	}
+	require.NoError(t, os.WriteFile(file+".sig", key.Sign(t, index), 0o600))
 }
 
 var releaseBefore = unsigned(engineregistry.LastReleaseWithoutRegistry)
@@ -128,22 +126,19 @@ func signed(tag string) githubadapter.Release {
 	return githubadapter.Release{TagName: tag, Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}}
 }
 
-func signedTwice(tag string) githubadapter.Release {
-	release := signed(tag)
-	release.Assets = append(release.Assets, githubadapter.Asset{Name: "index.json.mldsa65.sig"})
-
-	return release
-}
-
 func TestAReleaseOfTheToolchainWritesTheRegistryThenPublishesItWithItsSignature(t *testing.T) {
-	t.Run("one key", func(t *testing.T) { publishesTheSignedRegistry(t, registrytest.NewKey(t), 3) })
-	t.Run("a key of each kind", func(t *testing.T) { publishesTheSignedRegistry(t, registrytest.NewKeyPair(t), 4) })
+	t.Run("the old key signs and the new key waits", func(t *testing.T) {
+		publishesTheSignedRegistry(t, registrytest.NewEd25519Key(t), registrytest.NewKey(t))
+	})
+	t.Run("the new key signs", func(t *testing.T) {
+		publishesTheSignedRegistry(t, registrytest.NewKey(t), registrytest.NewEd25519Key(t))
+	})
 }
 
-func publishesTheSignedRegistry(t *testing.T, key registrytest.Key, uploads int) {
+func publishesTheSignedRegistry(t *testing.T, key, other registrytest.Key) {
 	t.Helper()
 
-	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
+	release := releaseOfTheToolchain(t, key, other).readsGitHub(releaseBefore)
 	sign(t, release.writesTheRegistry(), key)
 
 	mirror := t.TempDir()
@@ -155,7 +150,7 @@ func publishesTheSignedRegistry(t *testing.T, key registrytest.Key, uploads int)
 			require.NoError(t, err)
 
 			return os.WriteFile(filepath.Join(mirror, name), content, 0o600)
-		}).Times(uploads)
+		}).Times(3)
 	release.api.EXPECT().PublishRelease(mock.Anything, home, int64(9)).Return(githubadapter.Release{ID: 9}, nil).Once()
 
 	out, err := release.publish()
@@ -187,48 +182,30 @@ func publishesTheSignedRegistry(t *testing.T, key registrytest.Key, uploads int)
 }
 
 func TestASignatureThatProvesNothingPublishesNothing(t *testing.T) {
-	newest, old := registrytest.NewKeyPair(t), registrytest.NewKeyPair(t)
-
-	signBothButTake := func(file string, from registrytest.Key) func(t *testing.T, _, registry string) {
-		return func(t *testing.T, _, registry string) {
-			sign(t, registry, newest)
-
-			index, err := os.ReadFile(registry)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(registry), file), from.Sign(t, index)[file], 0o600))
-		}
-	}
+	first, second := registrytest.NewKey(t), registrytest.NewEd25519Key(t)
 
 	for name, broken := range map[string]struct {
 		change func(t *testing.T, root, registry string)
 		want   string
 	}{
 		"a wrong key": {
-			change: signBothButTake(engineregistry.SignatureFile, registrytest.NewKeyPair(t)),
-			want:   "its signature index.json.sig is wrong. The private key in the secret fits no public key in pkg/engineregistry/public-keys.pem of forge",
+			change: func(t *testing.T, _, registry string) { sign(t, registry, registrytest.NewKey(t)) },
+			want:   "index.json.sig fits no public key in pkg/engineregistry/public-keys.pem of forge",
 		},
-		"a wrong ML-DSA-65 key": {
-			change: signBothButTake(engineregistry.SignatureFileMLDSA65, registrytest.NewKeyPair(t)),
-			want:   "its signature index.json.mldsa65.sig is wrong. The private key in the secret fits no public key",
-		},
-		"an old key": {
-			change: signBothButTake(engineregistry.SignatureFile, old),
-			want:   "an old key signed the registry: nothing proves the content of the registry, because its signature index.json.sig is wrong",
-		},
-		"an old ML-DSA-65 key": {
-			change: signBothButTake(engineregistry.SignatureFileMLDSA65, old),
-			want:   "an old key signed the registry: nothing proves the content of the registry, because its signature index.json.mldsa65.sig is wrong",
+		"the second key of the file": {
+			change: func(t *testing.T, _, registry string) { sign(t, registry, second) },
+			want:   "only the first key of this file may sign a release",
 		},
 		"a program that changed after the signature": {
 			change: func(t *testing.T, root, registry string) {
-				sign(t, registry, newest)
+				sign(t, registry, first)
 				require.NoError(t, os.WriteFile(filepath.Join(root, "m/build/dist/tool_linux_amd64"), []byte("other"), 0o600))
 			},
 			want: "somebody changed one of them after the signature",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			release := releaseOfTheToolchain(t, newest, old).readsGitHub(releaseBefore)
+			release := releaseOfTheToolchain(t, first, second).readsGitHub(releaseBefore)
 			broken.change(t, release.root, release.writesTheRegistry())
 
 			_, err := release.publish()
@@ -237,55 +214,18 @@ func TestASignatureThatProvesNothingPublishesNothing(t *testing.T) {
 	}
 }
 
-func TestARegistryWithoutItsSecondSignatureWaitsAndNamesBothFiles(t *testing.T) {
-	key := registrytest.NewKeyPair(t)
-	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
-	registry := release.writesTheRegistry()
-	sign(t, registry, key)
-	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(registry), engineregistry.SignatureFileMLDSA65)))
-
-	out, err := release.publish()
-	require.NoError(t, err)
-	require.False(t, out.Published)
-	require.Contains(t, out.Reason, "missing index.json.sig and index.json.mldsa65.sig")
-}
-
-func (r toolchainRelease) refuses(known engineregistry.Keys) error {
+func (r toolchainRelease) refuses() error {
 	r.t.Helper()
 
-	return refuseAnUnsignedReleaseBefore(r.t.Context(), r.api, home, known)
+	return refuseAnUnsignedReleaseBefore(r.t.Context(), r.api, home)
 }
 
 func TestTheRegistryIsWrittenWithoutASingleRequestSoTheBuildNeedsNoToken(t *testing.T) {
 	releaseOfTheToolchain(t, registrytest.NewKey(t)).writesTheRegistry()
 }
 
-func TestAReleaseUpToTheLastOneWithOneSignatureNeedsNoSecondSignature(t *testing.T) {
-	key := registrytest.NewKeyPair(t)
-
-	for last, want := range map[string]string{
-		engineregistry.LastReleaseWithOneSignature: "",
-		"v0.98.0": "the release v0.98.0 has no file index.json.mldsa65.sig, and forge refuses the engines of every release after " +
-			engineregistry.LastReleaseWithOneSignature + " without it. Write v0.98.0 to LastReleaseWithOneSignature in pkg/engineregistry/keys.go of forge",
-	} {
-		t.Run(last, func(t *testing.T) {
-			err := releaseOfTheToolchain(t, key).readsGitHub(signed(last), releaseBefore).refuses(key.PublicKeys)
-			if want == "" {
-				require.NoError(t, err)
-
-				return
-			}
-
-			require.ErrorContains(t, err, want)
-		})
-	}
-
-	err := releaseOfTheToolchain(t, key).readsGitHub(signed("v0.98.0"), signedTwice("v0.97.0"), releaseBefore).refuses(key.PublicKeys)
-	require.ErrorContains(t, err, "Delete the release v0.98.0 on GitHub")
-}
-
 func TestASignedRegistryOfAnotherRevisionGetsReplacedAndNeverPublished(t *testing.T) {
-	key := registrytest.NewKeyPair(t)
+	key := registrytest.NewKey(t)
 	release := releaseOfTheToolchain(t, key).readsGitHub(releaseBefore)
 	registry := release.writesTheRegistry()
 	sign(t, registry, key)
@@ -293,7 +233,6 @@ func TestASignedRegistryOfAnotherRevisionGetsReplacedAndNeverPublished(t *testin
 	release.in.Revision = "another"
 	release.writesTheRegistry()
 	require.NoFileExists(t, registry+".sig")
-	require.NoFileExists(t, registry+".mldsa65.sig")
 }
 
 func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
@@ -365,7 +304,7 @@ func TestAReleaseAfterASignedReleaseGoesOn(t *testing.T) {
 	draft.Draft = true
 
 	key := registrytest.NewKey(t)
-	require.NoError(t, releaseOfTheToolchain(t, key).readsGitHub(draft, signed("v0.98.0"), releaseBefore).refuses(key.PublicKeys))
+	require.NoError(t, releaseOfTheToolchain(t, key).readsGitHub(draft, signed("v0.98.0"), releaseBefore).refuses())
 }
 
 func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
@@ -373,7 +312,7 @@ func TestASignedDraftIsNoReleaseThatMustKeepItsRegistry(t *testing.T) {
 	draft.Draft = true
 
 	require.ErrorContains(t,
-		refuseAnUnsignedReleaseBefore(t.Context(), releaseOfTheToolchain(t).readsGitHub(draft, unsigned("v0.98.0"), releaseBefore).api, home, registrytest.NewKey(t).PublicKeys),
+		refuseAnUnsignedReleaseBefore(t.Context(), releaseOfTheToolchain(t).readsGitHub(draft, unsigned("v0.98.0"), releaseBefore).api, home),
 		"Write v0.98.0 to LastReleaseWithoutRegistry")
 }
 

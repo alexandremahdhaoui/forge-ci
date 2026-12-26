@@ -144,7 +144,7 @@ func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
             export PATH=/usr/bin:/bin LC_ALL=C
             sign() {
               printf '%s\n' "$SIGNING_KEY" | env -i /usr/bin/openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$1" -out "$2" ||
-                { echo "::error::Signing failed: secret <secret> of <repo> is not an Ed25519 private key in PEM format"; exit 1; }
+                { echo "::error::Signing failed: secret <secret> of <repo> is not a private key in PEM format"; exit 1; }
             }
             if [ -z "$SIGNING_KEY" ]; then
               echo "::error::Signing failed: secret <secret> of <repo> is missing"

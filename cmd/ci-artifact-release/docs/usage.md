@@ -76,12 +76,11 @@ this repository the engine needs two stages. The stage that builds writes
 .forge-ci/artifacts/registry/index.json with the address, the kind and the
 programs of every engine, sends no request and publishes nothing. The same job
 writes the signature index.json.sig. The stage that publishes checks the
-signature with the newest public key of forge, compares the registry with the
+signature with the first public key of forge, compares the registry with the
 programs, and then publishes both files. The engine never sees the private key.
-When forge also holds an ML-DSA-65 key, the release needs index.json.mldsa65.sig too.
 
 A release of forge-self-factory fails before its first write in these cases. The
-signature is wrong or comes from an old key. A program changed after the signature.
+signature is wrong or comes from another key. A program changed after the signature.
 The release before has no signature although forge expects one. An engine stands in
 a private repository. A program and an engine have one name and come from two
 repositories.
