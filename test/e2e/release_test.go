@@ -199,12 +199,15 @@ stages:
     substages:
       - name: default
         engine: here
-        targets: [build-all]
+        targets:
+          - build-all
   - name: release
     promotion: all-pass
     substages:
       - name: publish
         engine: publish
+        uses:
+          - build/default
 `
 }
 
