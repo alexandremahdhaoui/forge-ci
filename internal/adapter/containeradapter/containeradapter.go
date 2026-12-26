@@ -33,7 +33,7 @@ import (
 var ErrEmptyLayout = errors.New("the image layout holds no manifest")
 
 type Registry interface {
-	Push(path string, refs []string, labels map[string]string) error
+	Push(ctx context.Context, path string, refs []string, labels map[string]string) error
 }
 
 type Remote struct {
@@ -42,18 +42,19 @@ type Remote struct {
 
 var _ Registry = (*Remote)(nil)
 
-func (r *Remote) options() []remote.Option {
-	if r.Token == "" {
-		return []remote.Option{remote.WithAuth(authn.Anonymous)}
+func (r *Remote) options(ctx context.Context) []remote.Option {
+	login := authn.Anonymous
+	if r.Token != "" {
+		login = authn.FromConfig(authn.AuthConfig{Username: "token", Password: string(r.Token)})
 	}
 
-	return []remote.Option{remote.WithAuth(authn.FromConfig(authn.AuthConfig{
-		Username: "token",
-		Password: string(r.Token),
-	}))}
+	return []remote.Option{
+		remote.WithContext(ctx),
+		remote.WithAuth(login),
+	}
 }
 
-func (r *Remote) Push(path string, refs []string, labels map[string]string) error {
+func (r *Remote) Push(ctx context.Context, path string, refs []string, labels map[string]string) error {
 	idx, err := layout.ImageIndexFromPath(path)
 	if err != nil {
 		return fmt.Errorf("reading the image layout at %s: %w", path, err)
@@ -79,7 +80,7 @@ func (r *Remote) Push(path string, refs []string, labels map[string]string) erro
 			return fmt.Errorf("reading the reference %q: %w", ref, err)
 		}
 
-		if err := remote.WriteIndex(parsed, labelled, r.options()...); err != nil {
+		if err := remote.WriteIndex(parsed, labelled, r.options(ctx)...); err != nil {
 			return fmt.Errorf("pushing %s: %w", ref, err)
 		}
 	}
@@ -93,7 +94,7 @@ func (r *Remote) Digest(ctx context.Context, tag string) (string, error) {
 		return "", fmt.Errorf("reading the tag %q: %w", tag, err)
 	}
 
-	descriptor, err := remote.Get(parsed, append(r.options(), remote.WithContext(ctx))...)
+	descriptor, err := remote.Get(parsed, r.options(ctx)...)
 	if err != nil {
 		return "", fmt.Errorf("resolving %s: %w", tag, err)
 	}

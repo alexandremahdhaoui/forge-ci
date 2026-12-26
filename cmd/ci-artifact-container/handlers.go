@@ -26,12 +26,6 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
-// NewHandlers wires the container release into the generated tool surface.
-//
-// A generated wire type is not an internal type, so the mapping happens here,
-// explicit field by field. The artifacts are the exception: forge owns that
-// record and its schema lives in forge, so a copy here would drift from what
-// forge emits.
 func NewHandlers() Handlers {
 	ctrl := containercontroller.New()
 
@@ -44,13 +38,13 @@ func NewHandlers() Handlers {
 
 			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
 		},
-		Publish: func(_ context.Context, in ArtifactInput) (*ArtifactOutput, error) {
+		Publish: func(ctx context.Context, in ArtifactInput) (*ArtifactOutput, error) {
 			artifacts, err := toArtifacts(in.Artifacts)
 			if err != nil {
 				return nil, err
 			}
 
-			out, err := publish(ctrl, registryFor(in.Spec), citypes.ArtifactInput{
+			out, err := publish(ctx, ctrl, registryFor(in.Spec), citypes.ArtifactInput{
 				Revision:  in.Revision,
 				Version:   in.Version,
 				TagPrefix: in.TagPrefix,
@@ -72,9 +66,6 @@ func NewHandlers() Handlers {
 	}
 }
 
-// registryFor reads the credential the spec names. GITHUB_TOKEN by default,
-// which GitHub Actions injects, so there is no secret to create, seal or
-// rotate.
 func registryFor(spec map[string]any) containeradapter.Registry {
 	tokenEnv, _ := spec["tokenEnv"].(string)
 	if tokenEnv == "" {
@@ -84,9 +75,8 @@ func registryFor(spec map[string]any) containeradapter.Registry {
 	return &containeradapter.Remote{Token: citypes.SecretFromEnv(tokenEnv)}
 }
 
-// publish carries out what the controller decided. The decision is not made
-// here, so what gets published is testable without a registry.
 func publish(
+	ctx context.Context,
 	ctrl *containercontroller.Controller,
 	registry containeradapter.Registry,
 	in citypes.ArtifactInput,
@@ -101,7 +91,7 @@ func publish(
 	for _, path := range plan.Layouts {
 		log.Printf("publishing %s as %v", path, plan.Tags)
 
-		if err := registry.Push(path, plan.Tags, plan.Labels); err != nil {
+		if err := registry.Push(ctx, path, plan.Tags, plan.Labels); err != nil {
 			return out, fmt.Errorf("publishing %s: %w", plan.Image, err)
 		}
 	}
@@ -113,9 +103,6 @@ func publish(
 	return out, nil
 }
 
-// toArtifacts reads forge's own records off the wire. Unmarshalling is the
-// mapping here on purpose: the shape is whatever forge emits, and describing
-// it again is what we are avoiding.
 func toArtifacts(in []ForgeArtifact) ([]forge.Artifact, error) {
 	out := make([]forge.Artifact, 0, len(in))
 

@@ -15,11 +15,14 @@
 package containeradapter_test
 
 import (
+	"context"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
@@ -83,7 +86,7 @@ func TestEveryTagPointsAtTheSameIndex(t *testing.T) {
 	path := written(t, "amd64", "arm64")
 
 	refs := []string{host + "/forge:v0.50.0", host + "/forge:latest"}
-	require.NoError(t, (&containeradapter.Remote{}).Push(path, refs, nil))
+	require.NoError(t, (&containeradapter.Remote{}).Push(t.Context(), path, refs, nil))
 
 	digests := map[string]bool{}
 
@@ -114,7 +117,7 @@ func TestTheReleaseLabelsReachEveryArchitectureAndTheBuildsSurvive(t *testing.T)
 	path := written(t, "amd64", "arm64")
 
 	ref := host + "/forge:v0.50.0"
-	require.NoError(t, (&containeradapter.Remote{}).Push(path, []string{ref}, map[string]string{
+	require.NoError(t, (&containeradapter.Remote{}).Push(t.Context(), path, []string{ref}, map[string]string{
 		"org.opencontainers.image.revision": "abc123def456",
 	}))
 
@@ -139,17 +142,62 @@ func TestAnEmptyLayoutIsRefused(t *testing.T) {
 	t.Parallel()
 
 	require.ErrorIs(t,
-		(&containeradapter.Remote{}).Push(written(t), []string{localRegistry(t) + "/forge:v0.50.0"}, nil),
+		(&containeradapter.Remote{}).Push(t.Context(), written(t), []string{localRegistry(t) + "/forge:v0.50.0"}, nil),
 		containeradapter.ErrEmptyLayout)
 }
 
 func TestALayoutThatIsNotThereIsNamedInTheError(t *testing.T) {
 	t.Parallel()
 
-	err := (&containeradapter.Remote{}).Push("/nowhere/toolchain.oci",
+	err := (&containeradapter.Remote{}).Push(t.Context(), "/nowhere/toolchain.oci",
 		[]string{localRegistry(t) + "/forge:v0.50.0"}, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "/nowhere/toolchain.oci")
+}
+
+func TestACancelledUploadEndsAtOnceWhenTheRegistryNeverAnswers(t *testing.T) {
+	t.Parallel()
+
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	accepted, done := make(chan net.Conn), make(chan error, 1)
+
+	t.Cleanup(func() { _ = silent.Close() })
+
+	go func() {
+		connection, err := silent.Accept()
+		if err == nil {
+			accepted <- connection
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	path := written(t, "amd64")
+
+	go func() {
+		done <- (&containeradapter.Remote{}).Push(ctx, path, []string{silent.Addr().String() + "/forge:v0.50.0"}, nil)
+	}()
+
+	connection := <-accepted
+	defer func() { _ = connection.Close() }()
+
+	select {
+	case err := <-done:
+		require.FailNow(t, "the upload ended before the cancel", "%v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the upload still waits after the cancel")
+	}
 }
 
 func TestDigestRefusesATagItCannotReadNamingIt(t *testing.T) {
@@ -163,7 +211,7 @@ func TestDigestRefusesATagItCannotReadNamingIt(t *testing.T) {
 func TestAReferenceItCannotReadIsNamedInTheError(t *testing.T) {
 	t.Parallel()
 
-	err := (&containeradapter.Remote{}).Push(written(t, "amd64"), []string{"NOT A REF"}, nil)
+	err := (&containeradapter.Remote{}).Push(t.Context(), written(t, "amd64"), []string{"NOT A REF"}, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "NOT A REF")
 }
