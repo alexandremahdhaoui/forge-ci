@@ -126,6 +126,55 @@ func TestTheBuildRunsWithoutRootRights(t *testing.T) {
 	}
 }
 
+const homeOfTheBuild = "/tmp/home-of-the-build"
+
+func packStepWithItsHomeAt(t *testing.T, home string) renderedStep {
+	t.Helper()
+
+	_, step := renderedJobs(t, signedSpec())["build"].step(t, "Pack what this job built")
+	require.Contains(t, step.Run, "\nrm -rf "+homeOfTheBuild+"/.cache\n")
+	require.NotContains(t, step.Run, "$HOME")
+
+	step.Run = strings.ReplaceAll(step.Run, homeOfTheBuild, home)
+
+	return step
+}
+
+func TestTheCachesOfTheBuildAreGoneBeforeTheArchiveNeedsTheirDiskSpace(t *testing.T) {
+	t.Parallel()
+
+	job := buildJob{t: t, directory: t.TempDir()}
+	job.writes(".forge-ci/pack-mark", "")
+	job.writes(".forge-ci/artifacts/program", "x")
+	job.writes("home/.cache/go-build/object", "x")
+	job.writes("home/go/bin/forge-ci", "x")
+
+	step := packStepWithItsHomeAt(t, filepath.Join(job.directory, "home"))
+	require.Less(t, strings.Index(step.Run, "\nrm -rf "), strings.Index(step.Run, "\ntar -cf "))
+
+	job.runs(step)
+	require.NoDirExists(t, filepath.Join(job.directory, "home/.cache"))
+	require.FileExists(t, filepath.Join(job.directory, "home/go/bin/forge-ci"))
+	require.FileExists(t, filepath.Join(job.directory, ".forge-ci/carried/built-build.tar"))
+}
+
+func TestALinkOfTheBuildNeverLetsThePackStepDeleteAnotherDirectory(t *testing.T) {
+	t.Parallel()
+
+	for link, target := range map[string]string{"home": "other", "home/.cache": "../other/.cache"} {
+		job := buildJob{t: t, directory: t.TempDir()}
+		job.writes("other/.cache/file", "x")
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(job.directory, link)), 0o750))
+		require.NoError(t, os.Symlink(target, filepath.Join(job.directory, link)))
+
+		output, err := job.tries(packStepWithItsHomeAt(t, filepath.Join(job.directory, "home")))
+		require.Error(t, err)
+		require.Contains(t, output, "Packing failed: the cache of the build is outside of")
+		require.FileExists(t, filepath.Join(job.directory, "other/.cache/file"))
+		require.NoFileExists(t, filepath.Join(job.directory, ".forge-ci/carried/built-build.tar"))
+	}
+}
+
 func TestALaterJobVerifiesTheSignatureBeforeItUnpacksAFile(t *testing.T) {
 	t.Parallel()
 
@@ -270,13 +319,21 @@ func TestAMissingOrBrokenKeyFailsWithItsNameAndNeverAppearsInTheLog(t *testing.T
 func (j buildJob) runs(step renderedStep) {
 	j.t.Helper()
 
+	output, err := j.tries(step)
+	require.NoError(j.t, err, output)
+}
+
+func (j buildJob) tries(step renderedStep) (string, error) {
+	j.t.Helper()
+
 	script := regexp.MustCompile(`(?m)^setpriv .* sh -e <<'COMMAND'$`).ReplaceAllString(step.Run, "sh -e <<'COMMAND'")
 	cmd := exec.Command("/bin/sh", "-e", "-c", script)
 	cmd.Dir = j.directory
-	cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+filepath.Join(j.directory, "output"))
+	cmd.Env = append(os.Environ(), "HOME="+j.directory, "GITHUB_OUTPUT="+filepath.Join(j.directory, "output"))
 
 	output, err := cmd.CombinedOutput()
-	require.NoError(j.t, err, string(output))
+
+	return string(output), err
 }
 
 func (j buildJob) packed(archive string) []string {

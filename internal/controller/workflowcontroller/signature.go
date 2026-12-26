@@ -34,7 +34,9 @@ const (
 	showFreeSpace = "df -h /tmp ."
 
 	homeOfTheBuild = "/tmp/home-of-the-build"
-	asNobody       = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
+	removeCaches   = `[ "$(realpath -m ` + homeOfTheBuild + `/.cache)" = ` + homeOfTheBuild + `/.cache ] || { echo "::error::Packing failed: the cache of the build is outside of ` + homeOfTheBuild + `"; exit 1; }
+rm -rf ` + homeOfTheBuild + `/.cache`
+	asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
 )
 
 func (s Spec) checkSignature(w WorkflowSpec) error {
@@ -112,7 +114,7 @@ func writeSignedPack(b *strings.Builder, spec Spec, j job) {
       - name: Pack what this job built
         run: |
 `)
-	writeAsNobody(b, strings.Join([]string{showFreeSpace, listWhatThisJobBuilt, "mkdir -p " + carriedDir, packListedFiles(spec, j), showFreeSpace}, "\n"))
+	writeAsNobody(b, strings.Join([]string{showFreeSpace, removeCaches, listWhatThisJobBuilt, "mkdir -p " + carriedDir, packListedFiles(spec, j), showFreeSpace}, "\n"))
 }
 
 func packListedFiles(spec Spec, j job) string {
