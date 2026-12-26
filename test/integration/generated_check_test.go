@@ -73,7 +73,7 @@ func resultOfTheGeneratedCheck(t *testing.T, alreadyChanged, builtBeforeTheStage
 
 	check := exec.Command("sh", script)
 	check.Dir = repository
-	check.Env = append(os.Environ(), "PATH="+programs+":"+os.Getenv("PATH"))
+	check.Env = append(os.Environ(), "PATH="+programs+":"+os.Getenv("PATH"), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir())
 	answer, err := check.CombinedOutput()
 
 	return string(answer), err

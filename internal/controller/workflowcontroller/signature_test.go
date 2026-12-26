@@ -19,7 +19,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -126,16 +125,13 @@ func TestTheBuildRunsWithoutRootRights(t *testing.T) {
 	}
 }
 
-const homeOfTheBuild = "/tmp/home-of-the-build"
-
-func packStepWithItsHomeAt(t *testing.T, home string) renderedStep {
+func packStepOfTheBuild(t *testing.T) renderedStep {
 	t.Helper()
 
 	_, step := renderedJobs(t, signedSpec())["build"].step(t, "Pack what this job built")
-	require.Contains(t, step.Run, "\nrm -rf "+homeOfTheBuild+"/.cache\n")
+	require.Equal(t, 1, strings.Count(step.Run, "rm "))
+	require.Contains(t, step.Run, " rm -rf "+homeOfTheBuild+"/.cache\n")
 	require.NotContains(t, step.Run, "$HOME")
-
-	step.Run = strings.ReplaceAll(step.Run, homeOfTheBuild, home)
 
 	return step
 }
@@ -146,11 +142,12 @@ func TestTheCachesOfTheBuildAreGoneBeforeTheArchiveNeedsTheirDiskSpace(t *testin
 	job := buildJob{t: t, directory: t.TempDir()}
 	job.writes(".forge-ci/pack-mark", "")
 	job.writes(".forge-ci/artifacts/program", "x")
-	job.writes("home/.cache/go-build/object", "x")
+	job.writes("home/.cache/modules/package/file.go", "x")
 	job.writes("home/go/bin/forge-ci", "x")
+	require.NoError(t, os.Chmod(filepath.Join(job.directory, "home/.cache/modules/package"), 0o500))
 
-	step := packStepWithItsHomeAt(t, filepath.Join(job.directory, "home"))
-	require.Less(t, strings.Index(step.Run, "\nrm -rf "), strings.Index(step.Run, "\ntar -cf "))
+	step := packStepOfTheBuild(t)
+	require.Less(t, strings.Index(step.Run, " rm -rf "), strings.Index(step.Run, "\ntar -cf "))
 
 	job.runs(step)
 	require.NoDirExists(t, filepath.Join(job.directory, "home/.cache"))
@@ -167,7 +164,7 @@ func TestALinkOfTheBuildNeverLetsThePackStepDeleteAnotherDirectory(t *testing.T)
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(job.directory, link)), 0o750))
 		require.NoError(t, os.Symlink(target, filepath.Join(job.directory, link)))
 
-		output, err := job.tries(packStepWithItsHomeAt(t, filepath.Join(job.directory, "home")))
+		output, err := job.tries(packStepOfTheBuild(t))
 		require.Error(t, err)
 		require.Contains(t, output, "Packing failed: the cache of the build is outside of")
 		require.FileExists(t, filepath.Join(job.directory, "other/.cache/file"))
@@ -237,13 +234,12 @@ func (j buildJob) writes(name, content string) {
 func (j buildJob) signs(key string) (string, error) {
 	j.t.Helper()
 
-	cmd := exec.Command("/bin/sh", "-c", `eval "$SCRIPT"`)
-	cmd.Dir = j.directory
-	cmd.Env = append(os.Environ(), "SIGNING_KEY="+key, "SCRIPT="+j.script)
+	home := j.t.TempDir()
 
-	output, err := cmd.CombinedOutput()
+	script, err := scriptWithItsHomeAt(home, j.script)
+	require.NoError(j.t, err)
 
-	return string(output), err
+	return shell(home, j.directory, `eval "$SCRIPT"`, "SIGNING_KEY="+key, "SCRIPT="+script)
 }
 
 func TestTheSignatureProvesTheFilesTheRecordAndTheRegistry(t *testing.T) {
@@ -327,13 +323,8 @@ func (j buildJob) tries(step renderedStep) (string, error) {
 	j.t.Helper()
 
 	script := regexp.MustCompile(`(?m)^setpriv .* sh -e <<'COMMAND'$`).ReplaceAllString(step.Run, "sh -e <<'COMMAND'")
-	cmd := exec.Command("/bin/sh", "-e", "-c", script)
-	cmd.Dir = j.directory
-	cmd.Env = append(os.Environ(), "HOME="+j.directory, "GITHUB_OUTPUT="+filepath.Join(j.directory, "output"))
 
-	output, err := cmd.CombinedOutput()
-
-	return string(output), err
+	return shell(filepath.Join(j.directory, "home"), j.directory, script, "GITHUB_OUTPUT="+filepath.Join(j.directory, "output"))
 }
 
 func (j buildJob) packed(archive string) []string {

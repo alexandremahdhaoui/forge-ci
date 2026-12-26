@@ -15,8 +15,6 @@
 package workflowcontroller_test
 
 import (
-	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -57,12 +55,11 @@ func TestTheCheckoutGivesTheTokenToTheHTTPSAddressesOfTheOwnerOnly(t *testing.T)
 	}
 
 	require.NotEmpty(t, script)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("GIT_CONFIG_GLOBAL", "")
-	require.NoError(t, os.Unsetenv("GIT_CONFIG_GLOBAL"))
 
-	out, err := exec.CommandContext(t.Context(), "sh", "-ec", strings.Join(script, "\n")).CombinedOutput()
-	require.NoError(t, err, string(out))
+	home, directory := t.TempDir(), t.TempDir()
+
+	out, err := shell(home, directory, strings.Join(script, "\n"))
+	require.NoError(t, err, out)
 
 	for address, want := range map[string]string{
 		"https://github.com/o/private":   "https://x-access-token:TOKEN@github.com/o/private",
@@ -70,8 +67,8 @@ func TestTheCheckoutGivesTheTokenToTheHTTPSAddressesOfTheOwnerOnly(t *testing.T)
 		"https://github.com/other/thing": "https://github.com/other/thing",
 		"https://github.com/o-evil/x":    "https://github.com/o-evil/x",
 	} {
-		got, err := exec.CommandContext(t.Context(), "git", "ls-remote", "--get-url", address).Output()
+		got, err := shell(home, directory, "git ls-remote --get-url "+address)
 		require.NoError(t, err)
-		assert.Equal(t, want, strings.TrimSpace(string(got)))
+		assert.Equal(t, want, strings.TrimSpace(got))
 	}
 }

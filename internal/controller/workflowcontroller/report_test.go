@@ -115,8 +115,7 @@ func runReport(t *testing.T, jobs, results, outcomes, openIssues string) string 
 	fakeCurl := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CURL_LOG\"\ncase \"$*\" in *state=open*) cat \"$OPEN_ISSUES\" ;; esac\n"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "curl"), []byte(fakeCurl), 0o700))
 
-	cmd := exec.Command("sh", "-e", "-c", block)
-	cmd.Env = append(os.Environ(),
+	out, err := shell(t.TempDir(), t.TempDir(), block,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CURL_LOG="+log,
 		"OPEN_ISSUES="+openIssues,
@@ -129,8 +128,6 @@ func runReport(t *testing.T, jobs, results, outcomes, openIssues string) string 
 		"GITHUB_REPOSITORY=o/r",
 		"GITHUB_RUN_ID=77",
 	)
-
-	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "the report step must succeed: %s", out)
 
 	calls, err := os.ReadFile(log)
@@ -275,19 +272,16 @@ func runWholeCommand(t *testing.T, report string, status int) (string, string, e
 
 	outputs := filepath.Join(bin, "github-output")
 
-	cmd := exec.Command("sh", "-e", "-c", block)
-	cmd.Env = append(os.Environ(),
+	out, runErr := shell(t.TempDir(), t.TempDir(), block,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"RUNNER_TEMP="+t.TempDir(),
 		"GITHUB_OUTPUT="+outputs,
 	)
 
-	out, runErr := cmd.CombinedOutput()
-
 	written, err := os.ReadFile(outputs)
 	require.NoError(t, err)
 
-	return string(out), string(written), runErr
+	return out, string(written), runErr
 }
 
 func TestAWholeJobPublishesTheLastPhaseWordItsApplyPrinted(t *testing.T) {

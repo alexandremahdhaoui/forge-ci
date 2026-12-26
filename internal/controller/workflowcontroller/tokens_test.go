@@ -16,7 +16,6 @@ package workflowcontroller_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -197,19 +196,14 @@ func shellIn(t *testing.T) func(directory, script string) string {
 	t.Helper()
 
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
-	t.Setenv("GIT_CONFIG_COUNT", "0")
 
 	return func(directory, script string) string {
 		t.Helper()
 
-		command := exec.Command("sh", "-ec", script)
-		command.Dir = directory
-		output, err := command.CombinedOutput()
-		require.NoError(t, err, string(output))
+		output, err := shell(home, directory, script)
+		require.NoError(t, err, output)
 
-		return strings.TrimSpace(string(output))
+		return strings.TrimSpace(output)
 	}
 }
 

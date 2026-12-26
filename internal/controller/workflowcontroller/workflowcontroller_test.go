@@ -17,7 +17,6 @@ package workflowcontroller_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -746,11 +745,7 @@ func TestTheRenderedCheckoutStandsUpAWorkspace(t *testing.T) {
 
 	block = expressions.ReplaceAllString(block, "expanded")
 
-	cmd := exec.Command("sh", "-e", "-c", block)
-	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "HOME="+home, "GIT_CONFIG_GLOBAL="+filepath.Join(home, ".gitconfig"))
-
-	out, err := cmd.CombinedOutput()
+	out, err := shell(home, work, block)
 	require.NoErrorf(t, err, "the checkout step must run from the working directory it is given: %s", out)
 
 	for _, want := range []string{"forge-factory.yaml", "forge-ci.yaml", "golden-register"} {
