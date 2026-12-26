@@ -26,7 +26,7 @@ import (
 )
 
 var (
-	ErrSignature = errors.New("bad signature")
+	ErrSignature = errors.New("bad signature, only the first key in pkg/engineregistry/public-keys.pem of forge may sign")
 	ErrDigests   = errors.New("digest mismatch")
 )
 
