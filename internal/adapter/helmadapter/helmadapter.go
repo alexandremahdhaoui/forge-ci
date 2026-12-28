@@ -154,13 +154,36 @@ func (r Releases) storage(namespace string) (*action.Configuration, error) {
 	return r.open(namespace)
 }
 
-func (r Releases) Release(_ context.Context, namespace, name string) (citypes.HelmRelease, bool, error) {
+func untilCancelled[T any](ctx context.Context, call func() (T, error)) (T, error) {
+	type answer struct {
+		value T
+		err   error
+	}
+
+	answered := make(chan answer, 1)
+
+	go func() {
+		value, err := call()
+		answered <- answer{value: value, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		var none T
+
+		return none, ctx.Err()
+	case given := <-answered:
+		return given.value, given.err
+	}
+}
+
+func (r Releases) Release(ctx context.Context, namespace, name string) (citypes.HelmRelease, bool, error) {
 	cfg, err := r.storage(namespace)
 	if err != nil {
 		return citypes.HelmRelease{}, false, err
 	}
 
-	live, err := cfg.Releases.Last(name)
+	live, err := untilCancelled(ctx, func() (release.Releaser, error) { return cfg.Releases.Last(name) })
 	if errors.Is(err, driver.ErrReleaseNotFound) {
 		return citypes.HelmRelease{}, false, nil
 	}
@@ -178,17 +201,17 @@ func (r Releases) Release(_ context.Context, namespace, name string) (citypes.He
 	return described, true, nil
 }
 
-func (r Releases) InstallRelease(ctx context.Context, declared citypes.HelmRelease) error {
-	cfg, err := r.storage(declared.Namespace)
-	if err != nil {
-		return err
-	}
+type fetchedChart struct {
+	reference string
+	chart     chart.Charter
+}
 
+func (r Releases) fetch(install *action.Install, declared citypes.HelmRelease) (fetchedChart, error) {
 	id := declared.Namespace + "/" + declared.Name
 
 	scratch, err := os.MkdirTemp("", "helm-chart-")
 	if err != nil {
-		return fmt.Errorf("making the scratch directory chart %s is fetched into for release %s: %w",
+		return fetchedChart{}, fmt.Errorf("making the scratch directory chart %s is fetched into for release %s: %w",
 			declared.Chart, id, err)
 	}
 
@@ -196,16 +219,9 @@ func (r Releases) InstallRelease(ctx context.Context, declared citypes.HelmRelea
 
 	chartRegistry, err := declaredRegistry(scratch)
 	if err != nil {
-		return err
+		return fetchedChart{}, err
 	}
 
-	install := action.NewInstall(cfg)
-	install.Namespace = declared.Namespace
-	install.ReleaseName = declared.Name
-	install.CreateNamespace = declared.CreateNamespace
-	install.Version = declared.Version
-	install.WaitStrategy = kube.StatusWatcherStrategy
-	install.Timeout = installTimeout
 	install.SetRegistryClient(chartRegistry)
 
 	settings := chartFetch(r.kubeconfigPath, declared.Namespace, scratch)
@@ -215,26 +231,55 @@ func (r Releases) InstallRelease(ctx context.Context, declared citypes.HelmRelea
 	if repositoryURL != "" {
 		reference, err = indexedChartURL(repositoryURL, declared, settings)
 		if err != nil {
-			return fmt.Errorf("locating chart %s %s for release %s: %w",
+			return fetchedChart{}, fmt.Errorf("locating chart %s %s for release %s: %w",
 				declared.Chart, declared.Version, id, err)
 		}
 	}
 
 	path, err := install.LocateChart(reference, settings)
 	if err != nil {
-		return fmt.Errorf("locating chart %s %s for release %s: %w",
+		return fetchedChart{}, fmt.Errorf("locating chart %s %s for release %s: %w",
 			declared.Chart, declared.Version, id, err)
 	}
 
 	chrt, err := loader.Load(path)
 	if err != nil {
-		return fmt.Errorf("loading chart %s %s for release %s: %w",
+		return fetchedChart{}, fmt.Errorf("loading chart %s %s for release %s: %w",
 			reference, declared.Version, id, err)
 	}
 
-	if _, err := install.RunWithContext(ctx, chrt, declared.Values); err != nil {
+	return fetchedChart{reference: reference, chart: chrt}, nil
+}
+
+func (r Releases) InstallRelease(ctx context.Context, declared citypes.HelmRelease) error {
+	cfg, err := r.storage(declared.Namespace)
+	if err != nil {
+		return err
+	}
+
+	id := declared.Namespace + "/" + declared.Name
+
+	install := action.NewInstall(cfg)
+	install.Namespace = declared.Namespace
+	install.ReleaseName = declared.Name
+	install.CreateNamespace = declared.CreateNamespace
+	install.Version = declared.Version
+	install.WaitStrategy = kube.StatusWatcherStrategy
+	install.Timeout = installTimeout
+
+	fetched, err := untilCancelled(ctx, func() (fetchedChart, error) { return r.fetch(install, declared) })
+	if err != nil && errors.Is(err, ctx.Err()) {
+		return fmt.Errorf("locating chart %s %s for release %s: %w",
+			declared.Chart, declared.Version, id, err)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if _, err := install.RunWithContext(ctx, fetched.chart, declared.Values); err != nil {
 		return fmt.Errorf("installing release %s from chart %s %s: %w",
-			id, reference, declared.Version, err)
+			id, fetched.reference, declared.Version, err)
 	}
 
 	return nil
