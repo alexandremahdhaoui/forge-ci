@@ -438,10 +438,6 @@ var folds = map[string]string{
 func foldHint(err error) error {
 	msg := err.Error()
 
-	if strings.Contains(msg, `unknown field "true"`) {
-		return errors.New(`a bare on: key is read as the boolean true, so quote it as "on"`)
-	}
-
 	for old, now := range folds {
 		if strings.Contains(msg, `unknown field "`+old+`"`) {
 			return fmt.Errorf("%s is no longer a key; write %s", old, now)
