@@ -256,6 +256,14 @@ stages:
 	require.Contains(t, err.Error(), `engines[1] (here): manager "ghost" is not declared`)
 }
 
+func TestParseRefusesAKeyWithACapitalLetterAndASecondDocument(t *testing.T) {
+	_, err := config.Parse([]byte("name: demo\nName: other\n"))
+	require.ErrorContains(t, err, `unknown key "Name"`)
+
+	_, err = config.Parse([]byte("name: demo\n---\nname: other\n"))
+	require.ErrorContains(t, err, "the file holds 2 documents, keep only one")
+}
+
 func TestAnArtifactEngineListsTheSubstagesItPublishes(t *testing.T) {
 	p := base()
 	p.Engines = append(p.Engines, config.Engine{Alias: "gh", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local"})

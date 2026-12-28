@@ -469,6 +469,11 @@ func TestAnUnknownOrRetiredKeyIsRefusedByName(t *testing.T) {
 	require.ErrorContains(t, err, `unknown field "runsOnn"`)
 
 	spec = base()
+	spec["Repo"] = "o/other"
+	_, err = workflowcontroller.ParseSpec(spec)
+	require.ErrorContains(t, err, `unknown field "Repo"`)
+
+	spec = base()
 	spec["containerFile"] = ".forge/toolchain-image"
 	_, err = workflowcontroller.ParseSpec(spec)
 	require.ErrorContains(t, err, "containerFile is no longer a key; write container: {file: ...}")

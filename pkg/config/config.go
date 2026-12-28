@@ -20,8 +20,7 @@ import (
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
-
-	"sigs.k8s.io/yaml"
+	"github.com/alexandremahdhaoui/forge/pkg/documentcontroller"
 )
 
 const FileName = "forge-ci.yaml"
@@ -176,7 +175,7 @@ func (s Stage) SubstageNeeds() map[string][]string {
 }
 
 func retiredKeyHint(err error) error {
-	if strings.Contains(err.Error(), `unknown field "artifactStorePath"`) {
+	if strings.Contains(err.Error(), `unknown key "artifactStorePath"`) {
 		return fmt.Errorf("%w; artifactStorePath is retired: the store path is forge's, declared in each repo's forge.yaml, and forge-ci reads no store path of its own", err)
 	}
 
@@ -186,7 +185,7 @@ func retiredKeyHint(err error) error {
 func Parse(data []byte) (Pipeline, error) {
 	var p Pipeline
 
-	if err := yaml.UnmarshalStrict(data, &p); err != nil {
+	if err := documentcontroller.DecodeStrict("forge-ci.yaml", string(data), &p); err != nil {
 		return Pipeline{}, fmt.Errorf("reading pipeline: %w", retiredKeyHint(err))
 	}
 

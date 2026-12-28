@@ -337,7 +337,7 @@ func TestDuplicateKeyIsRejected(t *testing.T) {
 	err := clidriver.New(&bytes.Buffer{}, clidrivermock.NewMockReconciler(t)).
 		Run(context.Background(), []string{"validate", "--config", write(t, minimal+"\nstate: here\n")})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), `key "state" already set`)
+	require.Contains(t, err.Error(), `duplicate key "state"`)
 }
 
 func TestMissingFileIsNotAValidationError(t *testing.T) {

@@ -15,11 +15,11 @@
 package workflowcontroller
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"path"
@@ -221,11 +221,9 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		return Spec{}, fmt.Errorf("encoding the spec: %w", err)
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.DisallowUnknownFields()
-
 	var s Spec
-	if err := dec.Decode(&s); err != nil {
+	if err := jsonv2.Unmarshal(payload, &s, json.DefaultOptionsV1(),
+		jsonv2.MatchCaseInsensitiveNames(false), jsonv2.RejectUnknownMembers(true)); err != nil {
 		return Spec{}, fmt.Errorf("parsing the spec: %w", foldHint(err))
 	}
 
