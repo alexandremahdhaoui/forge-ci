@@ -277,7 +277,18 @@ func (r Releases) InstallRelease(ctx context.Context, declared citypes.HelmRelea
 		return err
 	}
 
-	if _, err := install.RunWithContext(ctx, fetched.chart, declared.Values); err != nil {
+	_, err = untilCancelled(ctx, func() (struct{}, error) { return struct{}{}, cfg.KubeClient.IsReachable() })
+	if err != nil && ctx.Err() == nil {
+		return fmt.Errorf("installing release %s from chart %s %s: cluster reachability check failed: %w",
+			id, fetched.reference, declared.Version, err)
+	}
+
+	err = ctx.Err()
+	if err == nil {
+		_, err = install.RunWithContext(ctx, fetched.chart, declared.Values)
+	}
+
+	if err != nil {
 		return fmt.Errorf("installing release %s from chart %s %s: %w",
 			id, fetched.reference, declared.Version, err)
 	}

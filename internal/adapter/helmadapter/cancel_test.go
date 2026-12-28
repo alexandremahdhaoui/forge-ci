@@ -16,6 +16,7 @@ package helmadapter
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v4/pkg/action"
+	kubefake "helm.sh/helm/v4/pkg/kube/fake"
 	"helm.sh/helm/v4/pkg/release"
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
@@ -62,6 +64,46 @@ func (s silentStorage) Query(map[string]string) ([]release.Releaser, error) {
 	s.wait()
 
 	return nil, driver.ErrReleaseNotFound
+}
+
+type silentCluster struct {
+	kubefake.PrintingKubeClient
+	silent
+}
+
+func (c *silentCluster) IsReachable() error {
+	c.wait()
+
+	return nil
+}
+
+func TestACancelEndsAnInstallWhenTheClusterDoesNotAnswerAndInstallsNothing(t *testing.T) {
+	held := newSilent(t)
+	releases := holding(t)
+
+	cfg, err := releases.open(theNamespace)
+	require.NoError(t, err)
+
+	cfg.KubeClient = &silentCluster{
+		PrintingKubeClient: kubefake.PrintingKubeClient{Out: io.Discard, LogOutput: io.Discard}, silent: held,
+	}
+	releases.open = func(string) (*action.Configuration, error) { return cfg, nil }
+
+	err = requireACancelEnds(t, held, func(ctx context.Context) error {
+		return releases.InstallRelease(ctx, citypes.HelmRelease{
+			Namespace:  theNamespace,
+			Name:       theName,
+			Chart:      theChart,
+			Version:    theVersion,
+			Repository: indexing(t).URL,
+		})
+	})
+
+	require.ErrorContains(t, err, "installing release "+theNamespace+"/"+theName+" from chart ")
+
+	_, found, err := releases.Release(context.Background(), theNamespace, theName)
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func silentServer(t *testing.T, silentSuffix string) (*httptest.Server, silent) {
