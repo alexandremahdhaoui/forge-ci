@@ -174,6 +174,20 @@ func TestTheStateEngineRoundTripsOverMCP(t *testing.T) {
 	require.DirExists(t, filepath.Join(root, ".git"))
 }
 
+func TestTheStateEngineAnswersARecordOfElevenMebibytesOverMCP(t *testing.T) {
+	const uri = "forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-state-git@v0.1.0"
+
+	spec := map[string]any{"path": t.TempDir()}
+	record := `{"id":"abc","log":"` + strings.Repeat("a", 11<<20) + `"}`
+
+	var written, read citypes.StateGetOutput
+
+	require.NoError(t, caller().Call(t.Context(), uri, "put", citypes.StatePutInput{Kind: "run", Key: "abc/test/all", Payload: record, Spec: spec}, &written))
+	require.NoError(t, caller().Call(t.Context(), uri, "get", citypes.StateGetInput{Kind: "run", Key: "abc/test/all", Spec: spec}, &read))
+	require.True(t, written.Payload == record, "the engine answered %d of %d bytes to put", len(written.Payload), len(record))
+	require.True(t, read.Payload == record, "the engine answered %d of %d bytes to get", len(read.Payload), len(record))
+}
+
 func TestThePromotionEngineDecidesOverMCP(t *testing.T) {
 	var out citypes.PromotionOutput
 
