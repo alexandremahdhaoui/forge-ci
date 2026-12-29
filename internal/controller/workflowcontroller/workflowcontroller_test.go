@@ -413,11 +413,13 @@ func workflow(
 ) *workflowcontroller.Controller {
 	t.Helper()
 
-	c, err := workflowcontroller.New(api, fs, now, sleep)
+	c, err := workflowcontroller.New(api, fs, noCopyright, now, sleep)
 	require.NoError(t, err)
 
 	return c
 }
+
+func noCopyright(string) (string, error) { return "", nil }
 
 func unusedAPI(t *testing.T) func(workflowcontroller.Spec) githubadapter.API {
 	t.Helper()
@@ -429,36 +431,42 @@ func unusedAPI(t *testing.T) func(workflowcontroller.Spec) githubadapter.API {
 
 func TestANilDependencyIsRefusedByNameAtConstruction(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		api   func(workflowcontroller.Spec) githubadapter.API
-		fs    fsadapter.FS
-		now   func() time.Time
-		sleep func(time.Duration)
-		want  string
+		name      string
+		api       func(workflowcontroller.Spec) githubadapter.API
+		fs        fsadapter.FS
+		copyright func(string) (string, error)
+		now       func() time.Time
+		sleep     func(time.Duration)
+		want      string
 	}{
 		{
-			name: "github client builder", api: nil, fs: fsadaptermock.NewMockFS(t), now: time.Now, sleep: time.Sleep,
+			name: "github client builder", api: nil, fs: fsadaptermock.NewMockFS(t), copyright: noCopyright, now: time.Now, sleep: time.Sleep,
 			want: "building the workflow controller: it was handed no github client builder, " +
 				"and every dispatch reaches github through one",
 		},
 		{
-			name: "file system", api: unusedAPI(t), fs: nil, now: time.Now, sleep: time.Sleep,
+			name: "file system", api: unusedAPI(t), fs: nil, copyright: noCopyright, now: time.Now, sleep: time.Sleep,
 			want: "building the workflow controller: it was handed no file system, " +
 				"and every container file is read through one",
 		},
 		{
-			name: "clock", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), now: nil, sleep: time.Sleep,
+			name: "copyright", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), copyright: nil, now: time.Now, sleep: time.Sleep,
+			want: "building the workflow controller: it was handed no reader of the copyright line, " +
+				"and every workflow file starts with the license of its repository",
+		},
+		{
+			name: "clock", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), copyright: noCopyright, now: nil, sleep: time.Sleep,
 			want: "building the workflow controller: it was handed no clock, " +
 				"and every dispatch measures its wait through one",
 		},
 		{
-			name: "sleep", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), now: time.Now, sleep: nil,
+			name: "sleep", api: unusedAPI(t), fs: fsadaptermock.NewMockFS(t), copyright: noCopyright, now: time.Now, sleep: nil,
 			want: "building the workflow controller: it was handed no sleep, " +
 				"and every dispatch waits between polls through one",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := workflowcontroller.New(tc.api, tc.fs, tc.now, tc.sleep)
+			c, err := workflowcontroller.New(tc.api, tc.fs, tc.copyright, tc.now, tc.sleep)
 			require.EqualError(t, err, tc.want)
 			require.Nil(t, c)
 		})

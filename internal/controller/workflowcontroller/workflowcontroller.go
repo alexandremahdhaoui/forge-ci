@@ -460,14 +460,16 @@ func foldHint(err error) error {
 }
 
 type Controller struct {
-	api   func(spec Spec) githubadapter.API
-	fs    fsadapter.FS
-	now   func() time.Time
-	sleep func(time.Duration)
+	api       func(spec Spec) githubadapter.API
+	fs        fsadapter.FS
+	copyright func(repository string) (string, error)
+	now       func() time.Time
+	sleep     func(time.Duration)
 }
 
 func New(
-	api func(spec Spec) githubadapter.API, fs fsadapter.FS, now func() time.Time, sleep func(time.Duration),
+	api func(spec Spec) githubadapter.API, fs fsadapter.FS, copyright func(repository string) (string, error),
+	now func() time.Time, sleep func(time.Duration),
 ) (*Controller, error) {
 	if api == nil {
 		return nil, errors.New(
@@ -479,6 +481,12 @@ func New(
 		return nil, errors.New(
 			"building the workflow controller: it was handed no file system, " +
 				"and every container file is read through one")
+	}
+
+	if copyright == nil {
+		return nil, errors.New(
+			"building the workflow controller: it was handed no reader of the copyright line, " +
+				"and every workflow file starts with the license of its repository")
 	}
 
 	if now == nil {
@@ -493,7 +501,7 @@ func New(
 				"and every dispatch waits between polls through one")
 	}
 
-	return &Controller{api: api, fs: fs, now: now, sleep: sleep}, nil
+	return &Controller{api: api, fs: fs, copyright: copyright, now: now, sleep: sleep}, nil
 }
 
 func (c *Controller) Declare(
@@ -530,11 +538,21 @@ func (c *Controller) Declare(
 		return citypes.DeclareOutput{}, err
 	}
 
+	copyright := ""
+
+	if len(files) > 0 {
+		if copyright, err = c.copyright(filepath.Join(root, filepath.FromSlash(spec.Dir))); err != nil {
+			return citypes.DeclareOutput{}, fmt.Errorf("reading the license for the workflow files of %s: %w", spec.Dir, err)
+		}
+	}
+
 	for _, f := range files {
+		file := path.Join(spec.Dir, ".github", "workflows", f.Name+".yaml")
+
 		resources = append(resources, citypes.Resource{
 			Kind: managercontroller.KindFileContent,
-			Name: path.Join(spec.Dir, ".github", "workflows", f.Name+".yaml"),
-			Spec: map[string]any{"content": f.Content},
+			Name: file,
+			Spec: map[string]any{"content": withLicense(file, f.Content, copyright)},
 		})
 	}
 

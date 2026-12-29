@@ -17,10 +17,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/licenseadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactdircontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -31,7 +33,7 @@ func NewHandlers() Handlers {
 	disk := fsadapter.New()
 	ctrl, built := workflowcontroller.New(func(spec workflowcontroller.Spec) githubadapter.API {
 		return githubadapter.New(nil, spec.APIBaseURL, citypes.SecretFromEnv(spec.TokenEnv))
-	}, disk, time.Now, time.Sleep)
+	}, disk, licenseadapter.New(log.Printf).Copyright, time.Now, time.Sleep)
 
 	artifactDir, artifactDirBuilt := artifactdircontroller.New(disk)
 

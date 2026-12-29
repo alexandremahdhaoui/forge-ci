@@ -74,5 +74,11 @@ the workspace, run a command, optionally push what it wrote), `fan-out`
 (repository_dispatch to every consumer on a tag) and `release` (tag and
 publish, fully generic).
 
+Every workflow file starts with the header of the Apache License 2.0. The
+engine reads the copyright line from the file LICENSE of the repository that
+holds the workflows. A repository without such a LICENSE gets no header, and
+the log names the reason. A file that starts with a license already, for
+example from the key header, stays as it is.
+
 Everything this engine declares goes to its one manager, which must know
 the github kinds - route it to ci-manager-github.
