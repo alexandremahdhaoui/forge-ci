@@ -204,6 +204,7 @@ func (s Spec) checkSignatures() error {
 
 type RunnerSpec struct {
 	Name                string `json:"name"`
+	Header              string `json:"header,omitempty"`
 	Secret              string `json:"secret,omitempty"`
 	SetupScript         string `json:"setupScript,omitempty"`
 	PollIntervalSeconds int    `json:"pollIntervalSeconds,omitempty"`

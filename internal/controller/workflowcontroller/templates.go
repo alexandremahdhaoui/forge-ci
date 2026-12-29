@@ -911,6 +911,7 @@ permissions:
 func renderRunner(spec Spec) string {
 	var b strings.Builder
 
+	b.WriteString(spec.Runner.Header)
 	fmt.Fprintf(&b, `# The remote compute runner: the github compute engine dispatches this
 # workflow with a unique marker and the target script, then correlates
 # the run by the marker in its name and polls it to conclusion.

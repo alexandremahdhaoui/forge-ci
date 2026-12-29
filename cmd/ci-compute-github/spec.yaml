@@ -136,4 +136,4 @@ spec:
 - key: runner
   type: object
   required: false
-  means: 'The run tool''s dispatch target: name, secret, setupScript (verbatim block before the targets), pollIntervalSeconds, timeoutMinutes. Without a name the engine cannot run substages.'
+  means: 'The run tool''s dispatch target: name, header, secret, setupScript (verbatim block before the targets), pollIntervalSeconds, timeoutMinutes. The key header holds the comment block that starts the file, for example a license, as the header of a workflow does. Without a name the engine cannot run substages.'

@@ -135,6 +135,21 @@ func TestRenderMatchesTheHandWrittenWorkflows(t *testing.T) {
 	assert.Contains(t, byName["ci-runner"], "${{ inputs.script }}")
 }
 
+func TestTheWorkflowOfTheRunnerStartsWithItsDeclaredHeader(t *testing.T) {
+	t.Parallel()
+
+	spec := specMap(t)
+	spec["runner"] = map[string]any{"name": "ci-runner", "secret": "S", "header": "# Copyright 2026 An Owner\n\n"}
+
+	parsed, err := workflowcontroller.ParseSpec(spec)
+	require.NoError(t, err)
+
+	files, err := workflowcontroller.RenderAll(parsed)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.True(t, strings.HasPrefix(files[0].Content, "# Copyright 2026 An Owner\n\n# The remote compute runner:"), files[0].Content)
+}
+
 func assertGolden(t *testing.T, name, got, msg string, args ...any) {
 	t.Helper()
 
