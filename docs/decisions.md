@@ -87,7 +87,7 @@ What was decided, why, and what it costs. A ↩ marks one that reversed an earli
 
 **Why.** End to end tests start each program inside of bubblewrap, and bubblewrap needs user namespaces. The seccomp profile of Docker blocks user namespaces. Docker cannot read a seccomp profile of the repository, because GitHub creates the container before the first step. The option apparmor=unconfined is not enough on Ubuntu, because the kernel then takes all capabilities away from each new user namespace. The AppArmor profile runc of Ubuntu allows user namespaces. The kernel refuses a new /proc as long as Docker hides paths below /proc.
 
-**Costs.** The container of such a job is less closed. The key needs a runner with Ubuntu 24.04 or 26.04, because the profile runc comes from the AppArmor package of Ubuntu.
+**Costs.** Bad code in such a job can take over the machine of the runner. The key therefore belongs only on machines that GitHub deletes after the job, and never on an own runner that stays. The key needs a runner with Ubuntu 24.04 or 26.04, because the profile runc comes from the AppArmor package of Ubuntu. forge-ci refuses every expression that it cannot read, so a new context of GitHub needs a new release of forge-ci. forge-ci cannot see a key that a sender puts into client_payload, so payloadEnv must never carry one.
 
 
 ## The loop

@@ -157,14 +157,86 @@ func TestAJobWithASecretOrAWriteTokenMayNotUseUserNamespaces(t *testing.T) {
 	}
 }
 
-func TestAnOrdinaryWordInACommandIsNoSecret(t *testing.T) {
+func TestNoPlaceOfAWorkflowBringsAKeyIntoAJobWithUserNamespaces(t *testing.T) {
 	t.Parallel()
 
-	spec := specThatAllows("check")
-	spec.Workspace.BootstrapCommand = "echo ${{ github.run_id }} has no secrets ${{ github.sha }}"
+	const secret, unreadable = "gets a secret", "contains an expression that forge-ci cannot read"
 
-	_, err := workflowcontroller.RenderAll(spec)
-	require.NoError(t, err)
+	command := func(text string) func(*workflowcontroller.Spec) {
+		return func(s *workflowcontroller.Spec) { s.Workspace.BootstrapCommand = text }
+	}
+	header := func(text string) func(*workflowcontroller.Spec) {
+		return func(s *workflowcontroller.Spec) { s.Workflows[0].Header = text }
+	}
+	keyOfTheJob := func(text string) func(*workflowcontroller.Spec) {
+		return func(s *workflowcontroller.Spec) { s.RunsOn = "ubuntu-latest\n    " + text }
+	}
+	step := func(with map[string]string, uses string) func(*workflowcontroller.Spec) {
+		return func(s *workflowcontroller.Spec) {
+			s.Setup = []workflowcontroller.SetupStep{{Uses: uses, With: with}}
+		}
+	}
+
+	for name, c := range map[string]struct {
+		reason string
+		change func(*workflowcontroller.Spec)
+	}{
+		"a tab before the name":               {secret, command("login ${{\tsecrets.PAT }}")},
+		"a new line before the name":          {secret, command("login ${{\nsecrets.PAT }}")},
+		"no space before the name":            {secret, command("login ${{secrets.PAT}}")},
+		"closing braces in a quoted text":     {secret, command("login ${{ format('}}{0}', secrets.PAT) }}")},
+		"an escaped quote in a quoted text":   {secret, command("login ${{ format('it''s }} {0}', secrets.PAT) }}")},
+		"an index in place of a dot":          {secret, command("login ${{ secrets['PAT'] }}")},
+		"all secrets at once":                 {secret, command("login ${{ toJSON( SECRETS ) }}")},
+		"a second expression":                 {secret, command("${{ github.sha }} ${{ github.ref == 'a' && secrets.PAT }}")},
+		"a space that is not ASCII":           {unreadable, command("login ${{\u00a0secrets.PAT }}")},
+		"an expression without an end":        {unreadable, command("login ${{ github.sha")},
+		"a quoted text without an end":        {unreadable, command("login ${{ 'secrets.PAT }}")},
+		"a context that nobody knows":         {unreadable, command("login ${{ vault.PAT }}")},
+		"the block env of the workflow":       {secret, header("env:\n  PAT: ${{ secrets.PAT }}\n")},
+		"the defaults of the workflow":        {secret, header("defaults:\n  run:\n    shell: sh ${{ secrets.PAT }}\n")},
+		"the block env of the job":            {secret, keyOfTheJob("env:\n      PAT: ${{ secrets.PAT }}")},
+		"a key of the block env":              {secret, keyOfTheJob("env:\n      ${{ secrets.PAT }}: a")},
+		"a service of the job":                {secret, keyOfTheJob("services:\n      a:\n        image: b\n        env:\n          PAT: ${{ secrets.PAT }}")},
+		"the block with of a step":            {secret, step(map[string]string{"token": "${{\tsecrets.PAT }}"}, "a/b@v1")},
+		"the block env of a step":             {secret, step(nil, "a/b@v1\n        env:\n          PAT: ${{ secrets.PAT }}")},
+		"a called workflow":                   {"calls another workflow", keyOfTheJob("uses: ./.github/workflows/other.yaml")},
+		"a called workflow with every secret": {"calls another workflow", keyOfTheJob("uses: ./.github/workflows/other.yaml\n    secrets: inherit")},
+		"second permissions of the workflow":  {`"permissions" already set`, header("permissions: write-all\n")},
+		"second permissions of the job":       {`"permissions" already set`, keyOfTheJob("permissions: write-all")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			spec := specThatAllows("check")
+			c.change(&spec)
+
+			_, err := workflowcontroller.RenderAll(spec)
+			require.ErrorContains(t, err, c.reason)
+		})
+	}
+}
+
+func TestAnExpressionWithoutAKeyIsAllowed(t *testing.T) {
+	t.Parallel()
+
+	for name, command := range map[string]string{
+		"the word outside of an expression":        "echo ${{ github.run_id }} has no secrets ${{ github.sha }}",
+		"the word in a quoted text":                "echo ${{ format('secrets of {0}', github.sha) }}",
+		"the word as a property":                   "echo ${{ steps.a.outputs.secrets }}",
+		"the token of a job without rights":        "echo ${{ github.token }}",
+		"numbers, literals, functions and filters": "echo ${{ contains(matrix.*.a, 1.5) || always() && !true == (vars.b >= -2) }}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			spec := specThatAllows("check")
+			spec.Workspace.BootstrapCommand = command
+
+			_, err := workflowcontroller.RenderAll(spec)
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestUserNamespacesNeedAContainer(t *testing.T) {

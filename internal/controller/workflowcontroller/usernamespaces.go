@@ -15,7 +15,6 @@
 package workflowcontroller
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -27,14 +26,18 @@ import (
 
 const optionsForUserNamespaces = "--security-opt seccomp=unconfined --security-opt apparmor=runc --security-opt systempaths=unconfined"
 
-var readsASecret = regexp.MustCompile(`(?i)\$\{\{(?:[^}]|\}[^}])*?\bsecrets\b`)
+const operators = "()[],.!<>=&|*"
 
-type rights map[string]string
+var (
+	tokenOfAnExpression = regexp.MustCompile(`\s+|'(?:[^']|'')*'|[()\[\],.!<>=&|*]|[^\s'()\[\],.!<>=&|*]+`)
+	nameOrNumber        = regexp.MustCompile(`^[-+]?\w[\w-]*$`)
+	number              = regexp.MustCompile(`^[-+]?\d`)
 
-type renderedWorkflow struct {
-	Permissions rights                     `json:"permissions"`
-	Jobs        map[string]json.RawMessage `json:"jobs"`
-}
+	namesWithoutAKey = []string{
+		"env", "github", "inputs", "job", "matrix", "needs", "runner", "steps", "strategy", "vars",
+		"false", "infinity", "nan", "null", "true",
+	}
+)
 
 func writeContainer(b *strings.Builder, spec Spec, job string) {
 	if spec.image == "" {
@@ -56,26 +59,25 @@ func (s Spec) checkUserNamespaces(rendered []File) error {
 	known := map[string]bool{}
 
 	for _, file := range rendered {
-		var workflow renderedWorkflow
-		if err := yaml.Unmarshal([]byte(file.Content), &workflow); err != nil {
+		var workflow map[string]any
+		if err := yaml.UnmarshalStrict([]byte(file.Content), &workflow); err != nil {
 			return fmt.Errorf("reading the rendered workflow %q: %w", file.Name, err)
 		}
 
-		for name, text := range workflow.Jobs {
+		jobs, _ := workflow["jobs"].(map[string]any)
+
+		for name, content := range jobs {
 			known[name] = true
 
 			if !slices.Contains(s.Container.AllowUserNamespaces, name) {
 				continue
 			}
 
-			key, err := keyOf(text, workflow.Permissions)
-			if err != nil {
-				return fmt.Errorf("reading the job %q of the workflow %q: %w", name, file.Name, err)
-			}
+			job, _ := content.(map[string]any)
 
-			if key != "" {
-				return fmt.Errorf("container.allowUserNamespaces names the job %q of the workflow %q, and this job gets %s: "+
-					"a container that is less closed must not hold one", name, file.Name, key)
+			if reason := whyTheJobMayHoldAKey(workflow, job); reason != "" {
+				return fmt.Errorf("container.allowUserNamespaces names the job %q of the workflow %q, and this job %s: "+
+					"a container that is less closed must not hold a key", name, file.Name, reason)
 			}
 		}
 	}
@@ -90,27 +92,129 @@ func (s Spec) checkUserNamespaces(rendered []File) error {
 	return nil
 }
 
-func keyOf(job json.RawMessage, ofTheWorkflow rights) (string, error) {
-	if readsASecret.Match(job) {
-		return "a secret", nil
+func whyTheJobMayHoldAKey(workflow, job map[string]any) string {
+	sharedByEveryJob := maps.Clone(workflow)
+	delete(sharedByEveryJob, "jobs")
+
+	for _, text := range slices.Concat(textsOf(sharedByEveryJob), textsOf(job)) {
+		if reason := keyInTheText(text); reason != "" {
+			return reason
+		}
 	}
 
-	var own struct {
-		Permissions rights `json:"permissions"`
+	if _, calls := job["uses"]; calls {
+		return "calls another workflow"
 	}
 
-	if err := json.Unmarshal(job, &own); err != nil {
-		return "", err
+	permissions, stated := job["permissions"]
+	if !stated {
+		permissions = workflow["permissions"]
 	}
 
-	given := own.Permissions
-	if given == nil {
-		given = ofTheWorkflow
+	if !onlyReads(permissions) {
+		return "gets a token that can write"
 	}
 
-	if given == nil || slices.Contains(slices.Collect(maps.Values(given)), "write") {
-		return "a token that can write", nil
+	return ""
+}
+
+func onlyReads(permissions any) bool {
+	rights, stated := permissions.(map[string]any)
+	if !stated {
+		return false
 	}
 
-	return "", nil
+	for _, right := range rights {
+		if right != "read" && right != "none" {
+			return false
+		}
+	}
+
+	return true
+}
+
+func textsOf(node any) []string {
+	var texts []string
+
+	switch value := node.(type) {
+	case string:
+		texts = append(texts, value)
+	case []any:
+		for _, entry := range value {
+			texts = append(texts, textsOf(entry)...)
+		}
+	case map[string]any:
+		for key, entry := range value {
+			texts = append(append(texts, key), textsOf(entry)...)
+		}
+	}
+
+	return texts
+}
+
+func keyInTheText(text string) string {
+	for {
+		_, rest, found := strings.Cut(text, "${{")
+		if !found {
+			return ""
+		}
+
+		end := endOfTheExpression(rest)
+		if end < 0 {
+			return cannotRead(rest)
+		}
+
+		if reason := keyInTheExpression(rest[:end]); reason != "" {
+			return reason
+		}
+
+		text = rest[end+len("}}"):]
+	}
+}
+
+func endOfTheExpression(text string) int {
+	quoted := false
+
+	for i := range len(text) {
+		switch {
+		case text[i] == '\'':
+			quoted = !quoted
+		case !quoted && strings.HasPrefix(text[i:], "}}"):
+			return i
+		}
+	}
+
+	return -1
+}
+
+func keyInTheExpression(expression string) string {
+	tokens := tokenOfAnExpression.FindAllString(expression, -1)
+	if strings.Join(tokens, "") != expression {
+		return cannotRead(expression)
+	}
+
+	tokens = slices.DeleteFunc(tokens, func(token string) bool { return strings.TrimSpace(token) == "" })
+
+	for i, token := range tokens {
+		isAProperty := i > 0 && tokens[i-1] == "."
+		isAFunction := i+1 < len(tokens) && tokens[i+1] == "("
+
+		switch {
+		case strings.EqualFold(token, "secrets") && !isAProperty:
+			return "gets a secret"
+		case !nameOrNumber.MatchString(token):
+			if !strings.HasPrefix(token, "'") && !strings.Contains(operators, token) {
+				return cannotRead(expression)
+			}
+		case !isAProperty && !isAFunction && !number.MatchString(token) &&
+			!slices.Contains(namesWithoutAKey, strings.ToLower(token)):
+			return cannotRead(expression)
+		}
+	}
+
+	return ""
+}
+
+func cannotRead(expression string) string {
+	return fmt.Sprintf("contains an expression that forge-ci cannot read, %q", expression)
 }
