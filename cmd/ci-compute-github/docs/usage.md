@@ -77,8 +77,9 @@ publish, fully generic).
 Every workflow file starts with the header of the Apache License 2.0. The
 engine reads the copyright line from the file LICENSE of the repository that
 holds the workflows. A repository without such a LICENSE gets no header, and
-the log names the reason. A file that starts with a license already, for
-example from the key header, stays as it is.
+the log names the reason. The run stops when LICENSE is a link, a directory
+or a file that the engine cannot read. A file that starts with a license
+already, for example from the key header, stays as it is.
 
 Everything this engine declares goes to its one manager, which must know
 the github kinds - route it to ci-manager-github.
