@@ -62,13 +62,26 @@ func TestTheCopyrightLineComesFromTheLicenseOfTheRepository(t *testing.T) {
 func TestALicenseThatNobodyCanReadIsNoMissingLicense(t *testing.T) {
 	t.Parallel()
 
-	directory := repository(t, t.TempDir(), "")
-	require.NoError(t, os.Mkdir(filepath.Join(directory, "LICENSE"), 0o750))
+	correct := filepath.Join(repository(t, t.TempDir(), ownLicense(t)), "LICENSE")
 
-	_, err := licenseadapter.New(func(format string, args ...any) {
-		t.Errorf("no line belongs into the log: "+format, args...)
-	}).Copyright(directory)
-	require.ErrorContains(t, err, "reading "+filepath.Join(directory, "LICENSE"))
+	for name, place := range map[string]func(path string) error{
+		"a directory":              func(path string) error { return os.Mkdir(path, 0o750) },
+		"a link to a correct text": func(path string) error { return os.Symlink(correct, path) },
+		"a link to nothing":        func(path string) error { return os.Symlink("nothing", path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := repository(t, t.TempDir(), "")
+			file := filepath.Join(directory, "LICENSE")
+			require.NoError(t, place(file))
+
+			_, err := licenseadapter.New(func(format string, args ...any) {
+				t.Errorf("no line belongs into the log: "+format, args...)
+			}).Copyright(directory)
+			require.EqualError(t, err, "reading "+file+": the license is not a regular file, so nobody can use it")
+		})
+	}
 }
 
 func TestARepositoryWithoutAUsableLicenseGetsNoCopyrightLineAndOneLineInTheLog(t *testing.T) {

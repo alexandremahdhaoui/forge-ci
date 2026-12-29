@@ -22,7 +22,7 @@ import (
 )
 
 var (
-	lineOfALicense = regexp.MustCompile(`^#\s*(?:Copyright\b[:\s]*(?:©|\([cC]\)|[\dA-Z])|©|\([cC]\)\s*\d{4}|SPDX-|Licensed under\b)`)
+	lineOfALicense = regexp.MustCompile(`^#\s*(?:Copyright\b[:\s]*(?:©|\([cC]\)|[\dA-Z]|.*\d{4})|©|\([cC]\)\s*\d{4}|SPDX-|Licensed under\b)`)
 	lineBeforeAKey = regexp.MustCompile(`^(?:#.*|---(?:\s+#.*)?|%.*)?$`)
 	byteOrderMark  = "\ufeff"
 )

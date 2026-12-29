@@ -32,6 +32,23 @@ func New(log func(format string, args ...any)) Reader {
 	return Reader{log: log}
 }
 
+func refuseAFileThatNobodyCanRead(path string) error {
+	info, err := os.Lstat(path)
+
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return errors.New("the license is not a regular file, so nobody can use it")
+	}
+
+	_, err = os.ReadFile(filepath.Clean(path))
+
+	return err
+}
+
 func (r Reader) Copyright(repository string) (string, error) {
 	directory, err := filepath.Abs(repository)
 	if err != nil {
@@ -50,7 +67,7 @@ func (r Reader) Copyright(repository string) (string, error) {
 	}
 
 	file := filepath.Join(directory, "LICENSE")
-	if _, err := os.ReadFile(filepath.Clean(file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := refuseAFileThatNobodyCanRead(file); err != nil {
 		return "", fmt.Errorf("reading %s: %w", file, err)
 	}
 

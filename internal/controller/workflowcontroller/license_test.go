@@ -110,6 +110,7 @@ func TestAFileNeverGetsASecondLicense(t *testing.T) {
 		"a copyright sign without the word":   "# © 2020 Someone, MIT\n",
 		"a copyright line without a year":     "# Copyright Someone\n#\n# Permission is hereby granted, free of charge\n",
 		"a copyright line with a colon":       "# Copyright: (c) Someone\n",
+		"a copyright line with a small word":  "# Copyright by Someone 2020\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
