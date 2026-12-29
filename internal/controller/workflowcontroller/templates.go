@@ -45,6 +45,7 @@ func RenderAll(spec Spec) ([]File, error) {
 	}
 
 	files := make([]File, 0, len(spec.Workflows)+1)
+	rendered := make([]File, 0, cap(files))
 
 	for _, w := range spec.Workflows {
 		content, err := render(spec, w)
@@ -53,10 +54,19 @@ func RenderAll(spec Spec) ([]File, error) {
 		}
 
 		files = append(files, File{Name: w.Name, Content: content})
+
+		if w.Content == "" {
+			rendered = append(rendered, files[len(files)-1])
+		}
 	}
 
 	if spec.Runner.Name != "" {
 		files = append(files, File{Name: spec.Runner.Name, Content: renderRunner(spec)})
+		rendered = append(rendered, files[len(files)-1])
+	}
+
+	if err := spec.checkUserNamespaces(rendered); err != nil {
+		return nil, err
 	}
 
 	return files, nil
@@ -475,10 +485,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 			b.WriteString("    permissions: {}\n")
 		}
 
-		if spec.image != "" {
-			fmt.Fprintf(b, "    container:\n      image: %s\n", spec.image)
-		}
-
+		writeContainer(b, spec, j.id)
 		b.WriteString("    steps:\n")
 
 		if j.token {
@@ -1126,10 +1133,7 @@ func writeWorkspaceCheckout(b *strings.Builder, spec Spec, secret string) {
 func writeRunsOn(b *strings.Builder, spec Spec, job string) {
 	fmt.Fprintf(b, "\njobs:\n  %s:\n    runs-on: %s\n", job, spec.RunsOn)
 
-	if spec.image != "" {
-		fmt.Fprintf(b, "    container:\n      image: %s\n", spec.image)
-	}
-
+	writeContainer(b, spec, job)
 	b.WriteString("    steps:\n")
 }
 

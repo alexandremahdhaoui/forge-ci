@@ -95,6 +95,26 @@ groups:
         why: forge-ci never learns the words region, cell or env, so the collision that killed the name cell is structurally impossible.
         costs: No validation of key names and no cross product expansion.
 
+      - title: Only a named job may use user namespaces
+        decided: >-
+          container.allowUserNamespaces lists the jobs. forge-ci gives their
+          containers the options seccomp=unconfined, apparmor=runc and
+          systempaths=unconfined. forge-ci refuses a job that gets a secret or a
+          token that can write.
+        why: >-
+          End to end tests start each program inside of bubblewrap, and
+          bubblewrap needs user namespaces. The seccomp profile of Docker blocks
+          user namespaces. Docker cannot read a seccomp profile of the
+          repository, because GitHub creates the container before the first step.
+          The option apparmor=unconfined is not enough on Ubuntu, because the
+          kernel then takes all capabilities away from each new user namespace.
+          The AppArmor profile runc of Ubuntu allows user namespaces. The kernel
+          refuses a new /proc as long as Docker hides paths below /proc.
+        costs: >-
+          The container of such a job is less closed. The key needs a runner
+          with Ubuntu 24.04 or 26.04, because the profile runc comes from the
+          AppArmor package of Ubuntu.
+
   - name: The loop
     decisions:
       - title: Two verbs, and apply is the reconcile

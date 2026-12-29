@@ -67,8 +67,9 @@ type Workspace struct {
 }
 
 type ContainerSpec struct {
-	Ref  string `json:"ref,omitempty"`
-	File string `json:"file,omitempty"`
+	Ref                 string   `json:"ref,omitempty"`
+	File                string   `json:"file,omitempty"`
+	AllowUserNamespaces []string `json:"allowUserNamespaces,omitempty"`
 }
 
 type ConcurrencySpec struct {
@@ -325,6 +326,11 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 		return Spec{}, errors.New(
 			"exactly one of spec.container.ref or spec.container.file pins the image: " +
 				"a literal reference, or the file the workspace sync resolves one into")
+	}
+
+	if len(s.Container.AllowUserNamespaces) > 0 && s.Container.Ref == "" && s.Container.File == "" {
+		return Spec{}, errors.New(
+			"container.allowUserNamespaces opens the container of a job, so it needs container.ref or container.file")
 	}
 
 	for i, cache := range s.caches() {
