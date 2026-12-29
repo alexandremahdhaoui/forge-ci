@@ -59,6 +59,11 @@ func (s Spec) checkUserNamespaces(rendered []File) error {
 	known := map[string]bool{}
 
 	for _, file := range rendered {
+		if strings.ContainsAny(file.Content, "\u0085\u2028\u2029") {
+			return fmt.Errorf("container.allowUserNamespaces is set, and the workflow %q contains the character U+0085, U+2028 or U+2029: "+
+				"not every YAML reader ends a line there, so a secret could stay hidden", file.Name)
+		}
+
 		var workflow map[string]any
 		if err := yaml.UnmarshalStrict([]byte(file.Content), &workflow); err != nil {
 			return fmt.Errorf("reading the rendered workflow %q: %w", file.Name, err)

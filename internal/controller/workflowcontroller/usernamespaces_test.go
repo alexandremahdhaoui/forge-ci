@@ -15,6 +15,7 @@
 package workflowcontroller_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
@@ -213,6 +214,27 @@ func TestNoPlaceOfAWorkflowBringsAKeyIntoAJobWithUserNamespaces(t *testing.T) {
 
 			_, err := workflowcontroller.RenderAll(spec)
 			require.ErrorContains(t, err, c.reason)
+		})
+	}
+}
+
+func TestNoSecretHidesBehindALineEndThatOnlySomeReadersKnow(t *testing.T) {
+	t.Parallel()
+
+	for _, end := range []string{"\u0085", "\u2028", "\u2029"} {
+		t.Run(fmt.Sprintf("%U", []rune(end)[0]), func(t *testing.T) {
+			t.Parallel()
+
+			spec := specThatAllows("check")
+			spec.Workspace.BootstrapCommand = "login" + end + "# ${{ secrets.PAT }}"
+
+			_, err := workflowcontroller.RenderAll(spec)
+			require.ErrorContains(t, err, `the workflow "ci" contains the character U+0085, U+2028 or U+2029`)
+
+			spec.Container.AllowUserNamespaces = nil
+
+			_, err = workflowcontroller.RenderAll(spec)
+			require.NoError(t, err)
 		})
 	}
 }
