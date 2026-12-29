@@ -16,7 +16,9 @@ package licenseadapter
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/alexandremahdhaoui/forge/pkg/licenseheader"
@@ -45,6 +47,11 @@ func (r Reader) Copyright(repository string) (string, error) {
 		r.log("%s is not the top directory of a repository, so the generated files get no license header", directory)
 
 		return "", nil
+	}
+
+	file := filepath.Join(directory, "LICENSE")
+	if _, err := os.ReadFile(filepath.Clean(file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("reading %s: %w", file, err)
 	}
 
 	license, err := licenseheader.LicenseAbove(directory)

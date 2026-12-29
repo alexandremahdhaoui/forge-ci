@@ -103,6 +103,13 @@ func TestAFileNeverGetsASecondLicense(t *testing.T) {
 		"a short license":                     "# SPDX-License-Identifier: Apache-2.0\n",
 		"a short license with a holder":       "# SPDX-FileCopyrightText: 2020 Someone\n# SPDX-License-Identifier: MIT\n",
 		"only the copyright line of a person": "#Copyright (c) 2020 Someone, MIT\n",
+		"a license below the document start":  "---\n# Copyright (c) 2020 Someone, MIT\n",
+		"a short license below the start":     "--- # the workflow\n# SPDX-License-Identifier: MIT\n",
+		"a license below a YAML directive":    "%YAML 1.2\n---\n# Copyright 2020 Someone\n",
+		"a license after a byte order mark":   "\ufeff# Copyright 2020 Someone\n",
+		"a copyright sign without the word":   "# © 2020 Someone, MIT\n",
+		"a copyright line without a year":     "# Copyright Someone\n#\n# Permission is hereby granted, free of charge\n",
+		"a copyright line with a colon":       "# Copyright: (c) Someone\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -120,6 +127,8 @@ func TestAWordAboutLicensesIsNoLicense(t *testing.T) {
 	for name, content := range map[string]string{
 		"in an own comment": "# This workflow looks for a wrong license. Copyright lines matter too.\non: push\n",
 		"in a command":      "on: push\nrun: |\n  # Copyright 2020 Someone\n",
+		"below the start":   "---\n# Copyright lines are the topic of this workflow.\non: push\n",
+		"in a list":         "# (a) build\n# (b) test\n# (c) publish\non: push\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

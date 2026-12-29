@@ -21,7 +21,11 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/licenseheader"
 )
 
-var lineOfALicense = regexp.MustCompile(`^#\s*(?:Copyright\b.*\d{4}|SPDX-|Licensed under\b)`)
+var (
+	lineOfALicense = regexp.MustCompile(`^#\s*(?:Copyright\b[:\s]*(?:©|\([cC]\)|[\dA-Z])|©|\([cC]\)\s*\d{4}|SPDX-|Licensed under\b)`)
+	lineBeforeAKey = regexp.MustCompile(`^(?:#.*|---(?:\s+#.*)?|%.*)?$`)
+	byteOrderMark  = "\ufeff"
+)
 
 func withLicense(file, content, copyright string) string {
 	if startsWithALicense(content) {
@@ -32,10 +36,10 @@ func withLicense(file, content, copyright string) string {
 }
 
 func startsWithALicense(content string) bool {
-	for line := range strings.Lines(content) {
+	for line := range strings.Lines(strings.TrimPrefix(content, byteOrderMark)) {
 		line = strings.TrimSpace(line)
 
-		if line != "" && !strings.HasPrefix(line, "#") {
+		if !lineBeforeAKey.MatchString(line) {
 			return false
 		}
 

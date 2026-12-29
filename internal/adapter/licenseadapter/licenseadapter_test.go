@@ -59,6 +59,18 @@ func TestTheCopyrightLineComesFromTheLicenseOfTheRepository(t *testing.T) {
 	assert.Equal(t, "Copyright 2019-2024 Another Holder", copyright)
 }
 
+func TestALicenseThatNobodyCanReadIsNoMissingLicense(t *testing.T) {
+	t.Parallel()
+
+	directory := repository(t, t.TempDir(), "")
+	require.NoError(t, os.Mkdir(filepath.Join(directory, "LICENSE"), 0o750))
+
+	_, err := licenseadapter.New(func(format string, args ...any) {
+		t.Errorf("no line belongs into the log: "+format, args...)
+	}).Copyright(directory)
+	require.ErrorContains(t, err, "reading "+filepath.Join(directory, "LICENSE"))
+}
+
 func TestARepositoryWithoutAUsableLicenseGetsNoCopyrightLineAndOneLineInTheLog(t *testing.T) {
 	t.Parallel()
 
