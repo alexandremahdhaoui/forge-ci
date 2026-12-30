@@ -30,6 +30,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/licenseadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/computecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/managercontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -460,15 +461,15 @@ func foldHint(err error) error {
 }
 
 type Controller struct {
-	api       func(spec Spec) githubadapter.API
-	fs        fsadapter.FS
-	copyright func(repository string) (string, error)
-	now       func() time.Time
-	sleep     func(time.Duration)
+	api      func(spec Spec) githubadapter.API
+	fs       fsadapter.FS
+	licenses licenseadapter.Licenses
+	now      func() time.Time
+	sleep    func(time.Duration)
 }
 
 func New(
-	api func(spec Spec) githubadapter.API, fs fsadapter.FS, copyright func(repository string) (string, error),
+	api func(spec Spec) githubadapter.API, fs fsadapter.FS, licenses licenseadapter.Licenses,
 	now func() time.Time, sleep func(time.Duration),
 ) (*Controller, error) {
 	if api == nil {
@@ -483,7 +484,7 @@ func New(
 				"and every container file is read through one")
 	}
 
-	if copyright == nil {
+	if licenses == nil {
 		return nil, errors.New(
 			"building the workflow controller: it was handed no reader of the copyright line, " +
 				"and every workflow file starts with the license of its repository")
@@ -501,7 +502,7 @@ func New(
 				"and every dispatch waits between polls through one")
 	}
 
-	return &Controller{api: api, fs: fs, copyright: copyright, now: now, sleep: sleep}, nil
+	return &Controller{api: api, fs: fs, licenses: licenses, now: now, sleep: sleep}, nil
 }
 
 func (c *Controller) Declare(
@@ -541,7 +542,7 @@ func (c *Controller) Declare(
 	copyright := ""
 
 	if len(files) > 0 {
-		if copyright, err = c.copyright(filepath.Join(root, filepath.FromSlash(spec.Dir))); err != nil {
+		if copyright, err = c.licenses.Copyright(filepath.Join(root, filepath.FromSlash(spec.Dir))); err != nil {
 			return citypes.DeclareOutput{}, fmt.Errorf("reading the license for the workflow files of %s: %w", spec.Dir, err)
 		}
 	}

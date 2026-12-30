@@ -33,7 +33,7 @@ func NewHandlers() Handlers {
 	disk := fsadapter.New()
 	ctrl, built := workflowcontroller.New(func(spec workflowcontroller.Spec) githubadapter.API {
 		return githubadapter.New(nil, spec.APIBaseURL, citypes.SecretFromEnv(spec.TokenEnv))
-	}, disk, licenseadapter.New(log.Printf).Copyright, time.Now, time.Sleep)
+	}, disk, licenseadapter.New(log.Printf), time.Now, time.Sleep)
 
 	artifactDir, artifactDirBuilt := artifactdircontroller.New(disk)
 

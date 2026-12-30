@@ -24,6 +24,10 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/licenseheader"
 )
 
+type Licenses interface {
+	Copyright(repository string) (string, error)
+}
+
 type Reader struct {
 	log func(format string, args ...any)
 }

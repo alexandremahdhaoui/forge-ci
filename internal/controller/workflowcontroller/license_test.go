@@ -24,6 +24,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/fsadaptermock"
+	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/licenseadaptermock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,11 +48,10 @@ const licenseOfTheRepository = `# Copyright 2019 Another Holder
 func filesDeclaredWith(t *testing.T, copyright string, workflows ...any) map[string]string {
 	t.Helper()
 
-	c, err := workflowcontroller.New(unusedAPI(t), fsadaptermock.NewMockFS(t), func(repository string) (string, error) {
-		assert.Equal(t, "/a/workspace/r", repository)
+	licenses := licenseadaptermock.NewMockLicenses(t)
+	licenses.EXPECT().Copyright("/a/workspace/r").Return(copyright, nil)
 
-		return copyright, nil
-	}, time.Now, time.Sleep)
+	c, err := workflowcontroller.New(unusedAPI(t), fsadaptermock.NewMockFS(t), licenses, time.Now, time.Sleep)
 	require.NoError(t, err)
 
 	spec := specMap(t)
@@ -143,9 +143,10 @@ func TestAWordAboutLicensesIsNoLicense(t *testing.T) {
 func TestAnUnreadableLicenseStopsTheDeclaration(t *testing.T) {
 	t.Parallel()
 
-	c, err := workflowcontroller.New(unusedAPI(t), fsadaptermock.NewMockFS(t), func(string) (string, error) {
-		return "", os.ErrPermission
-	}, time.Now, time.Sleep)
+	licenses := licenseadaptermock.NewMockLicenses(t)
+	licenses.EXPECT().Copyright("/a/workspace/r").Return("", os.ErrPermission)
+
+	c, err := workflowcontroller.New(unusedAPI(t), fsadaptermock.NewMockFS(t), licenses, time.Now, time.Sleep)
 	require.NoError(t, err)
 
 	_, err = c.Declare(specMap(t), "/a/workspace", nil, nil)

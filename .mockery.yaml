@@ -55,6 +55,13 @@ packages:
     interfaces:
       FS:
 
+  github.com/alexandremahdhaoui/forge-ci/internal/adapter/licenseadapter:
+    config:
+      dir: internal/mocks/licenseadaptermock
+      pkgname: licenseadaptermock
+    interfaces:
+      Licenses:
+
   github.com/alexandremahdhaoui/forge-ci/internal/controller/managercontroller:
     config:
       dir: internal/mocks/managercontrollermock
