@@ -92,28 +92,39 @@ func TestARepeatedCommandPublishesTheDraftOfTheRunThatFailedInItsLastStep(t *tes
 	assert.Equal(t, "http://releases/1", report.URL)
 }
 
-func TestADraftWithAFileOfAnotherProgramIsNeverPublished(t *testing.T) {
+func noTag(t *testing.T) *gitadaptermock.MockGit {
+	t.Helper()
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HasRemote(context.Background(), dir).Return(true, nil).Once()
+	git.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, nil).Once()
+
+	return git
+}
+
+func TestADraftWithFilesStopsTheCommandBeforeItWritesTheTag(t *testing.T) {
 	t.Parallel()
 
 	api := unpublished(t, githubadapter.Release{ID: 7, TagName: tag, Draft: true})
 	api.EXPECT().Assets(context.Background(), repo, int64(7)).
-		Return([]githubadapter.Asset{{ID: 1, Name: "forge_linux_amd64"}}, nil).Once()
+		Return([]githubadapter.Asset{{ID: 1, Name: "forge_linux_amd64"}, {ID: 2, Name: "index.json"}}, nil).Once()
 
-	report, err := command(aPushedTag(t), api).Publish(context.Background(), dir, repo, tag, sha)
-	require.ErrorContains(t, err, "holds the file forge_linux_amd64, which this release does not have")
-	assert.False(t, report.Published)
+	report, err := command(noTag(t), api).Publish(context.Background(), dir, repo, tag, sha)
+	require.EqualError(t, err, "publishing v0.2.0: the draft 7 of the release v0.2.0 in o/r holds 2 files, and this run attaches none. "+
+		"Let the pipeline that made the draft finish the release")
+	assert.Empty(t, report)
 }
 
-func TestTwoDraftsOfOneReleaseStopTheCommand(t *testing.T) {
+func TestTwoDraftsOfOneReleaseStopTheCommandBeforeItWritesTheTag(t *testing.T) {
 	t.Parallel()
 
 	api := unpublished(t,
 		githubadapter.Release{ID: 7, TagName: tag, Draft: true},
 		githubadapter.Release{ID: 8, TagName: tag, Draft: true})
 
-	report, err := command(aPushedTag(t), api).Publish(context.Background(), dir, repo, tag, sha)
+	report, err := command(noTag(t), api).Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorContains(t, err, "o/r has 2 drafts of the release v0.2.0")
-	assert.False(t, report.Published)
+	assert.Empty(t, report)
 }
 
 func TestItTagsAndPublishes(t *testing.T) {
@@ -377,7 +388,7 @@ func TestItReportsAFailureFromEitherHalf(t *testing.T) {
 	tagging.EXPECT().RemoteTagAt(context.Background(), dir, tag).Return("", false, nil).Once()
 	tagging.EXPECT().Tag(context.Background(), dir, tag, sha).Return(errBoom).Once()
 
-	_, err = command(tagging, unsignedReleases(t)).
+	_, err = command(tagging, unpublished(t)).
 		Publish(context.Background(), dir, repo, tag, sha)
 	require.ErrorIs(t, err, errBoom)
 

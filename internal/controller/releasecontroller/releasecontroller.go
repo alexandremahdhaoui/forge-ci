@@ -94,6 +94,18 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 		onRemote = found
 	}
 
+	existing, found, err := c.api.ReleaseByTag(ctx, repo, tag)
+	if err != nil {
+		return out, fmt.Errorf("publishing %s: %w", tag, err)
+	}
+
+	draft := draftcontroller.Draft{}
+	if !found {
+		if draft, err = c.drafts.Open(ctx, repo, tag, nil); err != nil {
+			return out, fmt.Errorf("publishing %s: %w", tag, err)
+		}
+	}
+
 	if !onRemote {
 		if err := c.git.Tag(ctx, dir, tag, sha); err != nil {
 			return out, fmt.Errorf("publishing %s: %w", tag, err)
@@ -102,21 +114,11 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 		out.Tagged = true
 	}
 
-	existing, found, err := c.api.ReleaseByTag(ctx, repo, tag)
-	if err != nil {
-		return out, fmt.Errorf("publishing %s: %w", tag, err)
-	}
-
 	if found {
 		out.URL = existing.HTMLURL
 		out.Reason = "a release already exists for this tag"
 
 		return out, nil
-	}
-
-	draft, err := c.drafts.Open(ctx, repo, tag, nil)
-	if err != nil {
-		return out, fmt.Errorf("publishing %s: %w", tag, err)
 	}
 
 	unpublished, err := c.drafts.Fill(ctx, repo, draft, nil)

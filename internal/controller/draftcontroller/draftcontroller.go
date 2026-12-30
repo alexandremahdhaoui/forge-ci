@@ -84,6 +84,11 @@ func (c *Controller) unfinished(ctx context.Context, repo string, release github
 		return Draft{}, err
 	}
 
+	if len(files) == 0 && len(held) > 0 {
+		return Draft{}, fmt.Errorf("the draft %d of the release %s in %s holds %d files, and this run attaches none. Let the pipeline that made the draft finish the release",
+			release.ID, release.TagName, repo, len(held))
+	}
+
 	finished := 0
 
 	for _, asset := range held {
