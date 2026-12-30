@@ -73,7 +73,7 @@ func (c *Controller) Open(ctx context.Context, repo, tag string, files []File) (
 	case 1:
 		return c.unfinished(ctx, repo, drafts[0], files)
 	default:
-		return Draft{}, fmt.Errorf("%s has %d drafts of the release %s, and nothing says which one is right: %s. Delete all of them except one on GitHub, and start the run again",
+		return Draft{}, fmt.Errorf("%s has %d drafts of the release %s: %s. Keep the draft with the most files, delete the others on GitHub, and start the run again",
 			repo, len(drafts), tag, namesOf(drafts))
 	}
 }
@@ -182,7 +182,7 @@ func isTheSame(asset githubadapter.Asset, file File) bool {
 func namesOf(drafts []githubadapter.Release) string {
 	names := []string{}
 	for _, draft := range drafts {
-		names = append(names, fmt.Sprintf("%d at %s", draft.ID, draft.HTMLURL))
+		names = append(names, fmt.Sprintf("%d with %d files at %s", draft.ID, len(draft.Assets), draft.HTMLURL))
 	}
 
 	return strings.Join(names, ", ")

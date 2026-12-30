@@ -499,12 +499,16 @@ func TestSeveralDraftsOfOneVersionStopTheRunAndNothingChanges(t *testing.T) {
 	r.github = newFakeGitHub(t,
 		&githubadapter.Release{ID: 7, TagName: tag, Draft: true, HTMLURL: "http://releases/seven"},
 		&githubadapter.Release{ID: 8, TagName: "v0.1.0", Draft: true, HTMLURL: "http://releases/eight"},
-		&githubadapter.Release{ID: 9, TagName: tag, Draft: true, HTMLURL: "http://releases/nine"},
+		&githubadapter.Release{ID: 9, TagName: tag, Draft: true, HTMLURL: "http://releases/nine", Assets: []githubadapter.Asset{
+			asset(90, "a", githubadapter.StateUploaded, []byte("x")),
+			asset(91, "b", githubadapter.StateUploaded, []byte("y")),
+		}},
 	)
 
 	_, err := r.again(t.Context())
-	require.EqualError(t, err, "o/r has 2 drafts of the release v0.2.0, and nothing says which one is right: "+
-		"7 at http://releases/seven, 9 at http://releases/nine. Delete all of them except one on GitHub, and start the run again")
+	require.EqualError(t, err, "o/r has 2 drafts of the release v0.2.0: "+
+		"7 with 0 files at http://releases/seven, 9 with 2 files at http://releases/nine. "+
+		"Keep the draft with the most files, delete the others on GitHub, and start the run again")
 	require.Zero(t, r.github.created)
 	require.Empty(t, r.github.uploaded)
 	require.Empty(t, r.github.deleted)
