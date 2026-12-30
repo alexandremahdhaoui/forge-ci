@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1028,11 +1030,11 @@ func (c *Controller) resolveRevision(
 ) (citypes.Revision, error) {
 	revision := citypes.Revision{CreatedAt: c.now(), Repos: map[string]string{}}
 
-	names := make([]string, 0, len(p.Repos))
+	names := repoNames(p)
 
 	worktrees := map[string]string{}
 
-	record, err := factoryadapter.Read(c.fs, root)
+	record, err := factoryadapter.Read(ctx, c.fs, c.git.Show, root, names)
 	if err != nil {
 		return citypes.Revision{}, err
 	}
@@ -1056,17 +1058,23 @@ func (c *Controller) resolveRevision(
 		if worktree != "" {
 			revision.Dirty = append(revision.Dirty, repo.Name)
 		}
-
-		names = append(names, repo.Name)
 	}
-
-	sort.Strings(names)
 
 	parts := make([]string, 0, len(names)+1)
 	parts = append(parts, p.Name)
 
 	for _, name := range names {
 		parts = append(parts, name+"="+revision.Repos[name]+"+"+worktrees[name])
+	}
+
+	unknown := unknownFiles(record, names)
+
+	for _, file := range slices.Sorted(maps.Keys(unknown)) {
+		parts = append(parts, file+"="+unknown[file])
+
+		if holder := holderOf(file); !slices.Contains(revision.Dirty, holder) {
+			revision.Dirty = append(revision.Dirty, holder)
+		}
 	}
 
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))

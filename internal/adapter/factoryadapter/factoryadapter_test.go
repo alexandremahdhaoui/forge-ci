@@ -15,8 +15,10 @@
 package factoryadapter_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,65 +29,139 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func write(t *testing.T, root, name, content string) string {
-	t.Helper()
+var errBoom = errors.New("boom")
 
-	target := filepath.Join(root, filepath.FromSlash(name))
-	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
-	require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
+type committed map[string]string
 
+func (c committed) show(root string) factoryadapter.Show {
+	return func(_ context.Context, dir, revision, file string) (string, bool, error) {
+		if revision != "HEAD" {
+			return "", false, fmt.Errorf("the reader asked for %s", revision)
+		}
+
+		member, err := filepath.Rel(root, dir)
+		content, found := c[member+"/"+file]
+
+		return content, found, err
+	}
+}
+
+func digestOf(content string) string {
 	sum := sha256.Sum256([]byte(content))
 
 	return hex.EncodeToString(sum[:])
 }
 
-func workspace(t *testing.T) string {
+func write(t *testing.T, root, name, content string) {
 	t.Helper()
 
-	root := t.TempDir()
-	generated := write(t, root, "one/generated.go", "package one")
-	lock := write(t, root, "one/go.sum", "the lines of the lock")
-	mod := write(t, root, "two/go.mod", "module two")
-	cargo := write(t, root, "Cargo.lock", "a lock of the workspace")
-
-	write(t, root, factoryadapter.GeneratedPath, fmt.Sprintf(`{"version": 1, "files": [
-		{"path": "one/generated.go", "sha256": %q},
-		{"path": "one/go.mod", "versions": {"a/module": "v1.0.0"}},
-		{"path": "one/go.sum"}
-	]}`, generated))
-	write(t, root, factoryadapter.LocksPath, fmt.Sprintf(`{"version": 1, "locks": [
-		{"path": "Cargo.lock", "sha256": %q},
-		{"path": "one/go.sum", "sha256": %q},
-		{"path": "two/go.mod", "sha256": %q}
-	]}`, cargo, lock, mod))
-	write(t, root, "one/go.mod", "module one")
-
-	return root
+	target := filepath.Join(root, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
+	require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
 }
 
-func TestOnlyAFileWithTheRecordedDigestCountsAsWrittenByTheFactory(t *testing.T) {
+func read(t *testing.T, root string, git committed, members ...string) factoryadapter.Record {
+	t.Helper()
+
+	record, err := factoryadapter.Read(t.Context(), fsadapter.New(), git.show(root), root, members)
+	require.NoError(t, err)
+
+	return record
+}
+
+func TestAFileCountsAsWrittenByTheFactoryOnlyWhenItsContentIsKnown(t *testing.T) {
 	t.Parallel()
 
-	root := workspace(t)
+	const onDisk, before = "module one with a newer version", "module one"
 
-	record, err := factoryadapter.Read(fsadapter.New(), root)
-	require.NoError(t, err)
-	require.Equal(t, map[string][]string{"one": {"generated.go", "go.sum"}, "two": {"go.mod"}}, record.WrittenByTheFactory)
+	lock := fmt.Sprintf(`{"path": "one/go.mod", "sha256": %q, "gitSha256": %q}`, digestOf(onDisk), digestOf(before))
 
-	write(t, root, "one/go.sum", "a line of a person")
-	require.NoError(t, os.Remove(filepath.Join(root, "two", "go.mod")))
+	for name, tc := range map[string]struct {
+		lock  string
+		git   committed
+		known bool
+	}{
+		"git holds the content":                                  {lock: `{"path": "one/go.mod"}`, git: committed{"one/go.mod": onDisk}, known: true},
+		"the factory wrote it over the content of git":           {lock: lock, git: committed{"one/go.mod": before}, known: true},
+		"the factory wrote it over a commit that git lost":       {lock: lock, git: committed{"one/go.mod": "a commit before"}},
+		"the factory wrote it over a commit and git lost it all": {lock: lock, git: committed{}},
+		"the factory wrote a new file": {
+			lock: fmt.Sprintf(`{"path": "one/go.mod", "sha256": %q}`, digestOf(onDisk)), git: committed{}, known: true,
+		},
+		"the record holds another content": {
+			lock: fmt.Sprintf(`{"path": "one/go.mod", "sha256": %q, "gitSha256": %q}`, digestOf("another"), digestOf(before)),
+			git:  committed{"one/go.mod": before},
+		},
+		"the factory did not know the content": {lock: `{"path": "one/go.mod"}`, git: committed{"one/go.mod": before}},
+		"neither git nor the factory knows it": {lock: `{"path": "one/go.mod"}`, git: committed{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	record, err = factoryadapter.Read(fsadapter.New(), root)
-	require.NoError(t, err)
-	require.Equal(t, map[string][]string{"one": {"generated.go"}}, record.WrittenByTheFactory)
+			root := t.TempDir()
+			write(t, root, "one/go.mod", onDisk)
+			write(t, root, factoryadapter.GeneratedPath, `{"files": [{"path": "one/go.mod", "versions": {"a/module": "v1.0.0"}}]}`)
+			write(t, root, factoryadapter.LocksPath, `{"locks": [`+tc.lock+`]}`)
+
+			record := read(t, root, tc.git, "one")
+			if tc.known {
+				require.Equal(t, map[string][]string{"one": {"go.mod"}}, record.WrittenByTheFactory)
+				require.Empty(t, record.OfUnknownOrigin)
+
+				return
+			}
+
+			require.Empty(t, record.WrittenByTheFactory)
+			require.Equal(t, map[string]string{"one/go.mod": digestOf(onDisk)}, record.OfUnknownOrigin)
+		})
+	}
+}
+
+func TestAFileAtTheRootThatThePersonChangedIsNamed(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.GeneratedPath, fmt.Sprintf(`{"files": [{"path": "go.work", "sha256": %q}]}`, digestOf("use one")))
+	write(t, root, factoryadapter.LocksPath, fmt.Sprintf(`{"locks": [{"path": "Cargo.lock", "sha256": %q}]}`, digestOf("a lock")))
+	write(t, root, "go.work", "use one")
+	write(t, root, "Cargo.lock", "a lock")
+	write(t, root, "forge-ci.yaml", "name: one")
+	write(t, root, "forge-factory.yaml", "name: one")
+
+	git := committed{"one/workspace/forge-ci.yaml": "name: one", "one/workspace/forge-factory.yaml": "name: one"}
+	require.Empty(t, read(t, root, git, "one", "two").OfUnknownOrigin)
+
+	want := map[string]string{}
+
+	for _, name := range []string{"go.work", "Cargo.lock", "forge-ci.yaml", "forge-factory.yaml"} {
+		write(t, root, name, "a person")
+		want[name] = digestOf("a person")
+
+		require.Equal(t, want, read(t, root, git, "one", "two").OfUnknownOrigin)
+	}
+}
+
+func TestAFileThatIsNotThereAndAFileOfTheFactoryItselfAreNoQuestion(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.GeneratedPath, `{"files": [{"path": ".forge/engines.yaml"}, {"path": "one/go.mod"}]}`)
+	write(t, root, ".forge/engines.yaml", "engines")
+
+	record := read(t, root, committed{}, "one")
+	require.Empty(t, record.OfUnknownOrigin)
+	require.Empty(t, record.WrittenByTheFactory)
 }
 
 func TestAWorkspaceWithoutAFactoryHasAnEmptyRecord(t *testing.T) {
 	t.Parallel()
 
-	record, err := factoryadapter.Read(fsadapter.New(), t.TempDir())
-	require.NoError(t, err)
+	root := t.TempDir()
+	write(t, root, "forge-ci.yaml", "no member holds a source of this file")
+
+	record := read(t, root, committed{}, "one")
 	require.Empty(t, record.WrittenByTheFactory)
+	require.Empty(t, record.OfUnknownOrigin)
 }
 
 func TestARecordThatNobodyCanReadIsAnErrorWithItsName(t *testing.T) {
@@ -96,8 +172,28 @@ func TestARecordThatNobodyCanReadIsAnErrorWithItsName(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, name, content)
 
-			_, err := factoryadapter.Read(fsadapter.New(), root)
+			_, err := factoryadapter.Read(t.Context(), fsadapter.New(), committed{}.show(root), root, nil)
 			require.ErrorContains(t, err, "reading the record "+name+" of forge-factory")
 		}
 	}
+}
+
+func TestAnAnswerThatGitCannotGiveStopsTheReader(t *testing.T) {
+	t.Parallel()
+
+	refuses := func(context.Context, string, string, string) (string, bool, error) { return "", false, errBoom }
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.LocksPath, `{"locks": [{"path": "one/go.mod"}]}`)
+	write(t, root, "one/go.mod", "module one")
+
+	_, err := factoryadapter.Read(t.Context(), fsadapter.New(), refuses, root, nil)
+	require.ErrorIs(t, err, errBoom)
+	require.ErrorContains(t, err, "comparing one/go.mod with git")
+
+	atTheRoot := t.TempDir()
+	write(t, atTheRoot, "forge-ci.yaml", "name: one")
+
+	_, err = factoryadapter.Read(t.Context(), fsadapter.New(), refuses, atTheRoot, []string{"one"})
+	require.ErrorIs(t, err, errBoom)
 }

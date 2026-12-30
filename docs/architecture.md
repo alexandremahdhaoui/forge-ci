@@ -46,10 +46,14 @@ the run answers to one identity from the first stage to the last; whether
 those commits were PROVEN is what the run records and the release say.
 
 A pipeline with a stage that publishes needs committed files. `evaluate` and a
-complete `apply` name each changed file and stop before the first stage. A
-changed file is excused only when forge-factory recorded its digest and the
-file still has this digest. `apply --stage <name>` alone tests uncommitted work
-in a stage that publishes nothing.
+complete `apply` name each changed file and stop before the first stage.
+forge-ci excuses a changed file when three things are true: forge-factory
+recorded its digest, the file still has this digest, and git still holds the
+content that forge-factory wrote over. The same rule counts for a file that git
+ignores and for the lock files at the root of the workspace. forge-ci.yaml and
+forge-factory.yaml at the root must equal the committed files in the directory
+`workspace` of the factory repository. `apply --stage <name>` alone tests
+uncommitted work in a stage that publishes nothing.
 
 There is no release phase. A release is a substage that names an artifact
 engine, so it runs where the pipeline puts it, under `stages` like anything

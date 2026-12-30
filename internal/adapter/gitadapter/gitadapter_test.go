@@ -701,6 +701,46 @@ func TestWorktreeHashExcludesTheNamedPaths(t *testing.T) {
 	require.Empty(t, got)
 }
 
+func TestShowTellsAFileThatACommitDoesNotHoldFromAFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer  execadapter.Result
+		content string
+		found   bool
+		message string
+	}{
+		"the commit holds the file":        {answer: ok("module a\n"), content: "module a\n", found: true},
+		"no file has this name":            {answer: execadapter.Result{ExitCode: 128, Stderr: "fatal: path 'go.mod' does not exist in 'HEAD'"}},
+		"only the disk holds the file":     {answer: execadapter.Result{ExitCode: 128, Stderr: "fatal: path 'go.mod' exists on disk, but not in 'HEAD'"}},
+		"the repository has no commit yet": {answer: execadapter.Result{ExitCode: 128, Stderr: "fatal: invalid object name 'HEAD'."}},
+		"git refuses": {
+			answer:  execadapter.Result{ExitCode: 128, Stderr: "fatal: not a git repository\n"},
+			message: "reading go.mod at HEAD in /repo: git exited 128: fatal: not a git repository",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := execadaptermock.NewMockRunner(t)
+			r.EXPECT().Run(mock.Anything, "/repo", "git", "show", "HEAD:go.mod").Return(tc.answer, nil).Once()
+
+			content, found, err := gitadapter.New(r).Show(t.Context(), "/repo", "HEAD", "go.mod")
+			if tc.message != "" {
+				require.EqualError(t, err, tc.message)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tc.found, found)
+			require.Equal(t, tc.content, content)
+		})
+	}
+
+	r := execadaptermock.NewMockRunner(t)
+	r.EXPECT().Run(mock.Anything, "/repo", "git", "show", "HEAD:go.mod").Return(execadapter.Result{}, errBoom).Once()
+
+	_, _, err := gitadapter.New(r).Show(t.Context(), "/repo", "HEAD", "go.mod")
+	require.ErrorIs(t, err, errBoom)
+}
+
 func TestTheChangedFilesAreTheNamesWithoutTheMarksOfGit(t *testing.T) {
 	r := execadaptermock.NewMockRunner(t)
 	r.EXPECT().Run(mock.Anything, "/repo", "git", "status", "--porcelain", "--", ".", ":(exclude)go.sum").

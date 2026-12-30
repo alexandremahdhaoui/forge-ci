@@ -531,14 +531,15 @@ func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	config := filepath.Join(root, "forge-ci.yaml")
 	repo := filepath.Join(root, "demo-repo")
 
-	generate := func(content string) {
+	generate := func(content, inGit string) {
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte(content), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "factory-generated.json"), fmt.Appendf(nil,
-			`{"version":1,"files":[{"path":"demo-repo/generated.file","sha256":"%x"}]}`, sha256.Sum256([]byte(content))), 0o600))
+			`{"version":1,"files":[{"path":"demo-repo/generated.file","sha256":"%x","gitSha256":"%x"}]}`,
+			sha256.Sum256([]byte(content)), sha256.Sum256([]byte(inGit))), 0o600))
 	}
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".forge"), 0o750))
-	generate("v1\n")
+	generate("v1\n", "v1\n")
 	mustRun(t, repo, "git", "add", "generated.file")
 	mustRun(t, repo, "git", "commit", "-m", "track the generated file")
 
@@ -549,7 +550,7 @@ func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	require.Len(t, ids, 1)
 	require.NotContains(t, ids[0], "-dirty")
 
-	generate("v2\n")
+	generate("v2\n", "v1\n")
 	mustRun(t, root, "forge-ci", "apply", "--config", config)
 
 	after := revisionIDs(t, statePath)

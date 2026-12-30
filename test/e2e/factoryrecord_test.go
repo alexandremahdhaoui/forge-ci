@@ -128,10 +128,68 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"),
 		append(goMod, "\nreplace github.com/spf13/pflag => ../another\n"...), 0o600))
 
+	lockTwiceAndStayDirty := func(because string) {
+		t.Helper()
+
+		for range 2 {
+			mustRun(t, root, "forge-factory", "lock", "--offline")
+
+			out, _ := run(t, root, "forge-ci", "apply", "--config", config)
+			require.Contains(t, out, "-dirty", because)
+		}
+	}
+
+	lockTwiceAndStayDirty("a lock does not turn the change of a person into its own")
+
+	mustRun(t, repo, "git", "commit", "-m", "the line of a person", "go.mod")
+	mustRun(t, root, "forge-factory", "lock", "--offline")
+
+	out, _ := run(t, root, "forge-ci", "apply", "--config", config)
+	require.NotContains(t, out, "-dirty", "git holds the line now")
+
+	mustRun(t, repo, "git", "update-ref", "HEAD", "HEAD~1")
+	lockTwiceAndStayDirty("git lost the commit, and the line is still there")
+}
+
+func TestARealFactoryNamesAGoModThatGitIgnoresAndThatAPersonWrote(t *testing.T) {
+	buildTheFactoryOfTheWorkspace(t)
+
+	root, _ := bareWorkspace(t, "true")
+	config := filepath.Join(root, "forge-ci.yaml")
+	repo := filepath.Join(root, "demo-repo")
+
+	forgeFile, err := os.ReadFile(filepath.Join(repo, "forge.yaml"))
+	require.NoError(t, err)
+
+	for name, content := range map[string]string{
+		"forge.yaml": string(forgeFile) + "\nfactory:\n  module: example.com/demo\n  goVersion: \"1.26\"\n",
+		"main.go":    goSource,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(content), 0o600))
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "forge-factory.yaml"), []byte(factoryYAML), 0o600))
+	mustRun(t, root, "forge-factory", "sync")
+
+	gitignore, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".gitignore"), append(gitignore, "\ngo.mod\ngo.sum\n"...), 0o600))
+	mustRun(t, repo, "git", "add", ".")
+	mustRun(t, repo, "git", "commit", "-m", "a member that ignores its generated files")
+	mustRun(t, root, "forge-ci", "bootstrap", "--config", config)
+
+	out := mustRun(t, root, "forge-ci", "apply", "--config", config)
+	require.NotContains(t, out, "-dirty", "the factory wrote the new files, so their origin is known")
+
+	goMod, err := os.ReadFile(filepath.Join(repo, "go.mod"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"),
+		append(goMod, "\nreplace github.com/spf13/pflag => ../another\n"...), 0o600))
+
 	for range 2 {
-		mustRun(t, root, "forge-factory", "lock", "--offline")
+		require.Contains(t, mustRun(t, root, "forge-factory", "lock", "--offline"), "demo-repo/go.mod holds a content")
 
 		out, _ := run(t, root, "forge-ci", "apply", "--config", config)
-		require.Contains(t, out, "-dirty", "a lock does not turn the change of a person into its own")
+		require.Contains(t, out, "-dirty", "git does not show an ignored file, so forge-ci must")
 	}
 }

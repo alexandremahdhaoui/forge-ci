@@ -16,6 +16,8 @@ package reconcilecontroller_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
@@ -66,6 +68,53 @@ func TestAPersonCanTestUncommittedWorkInAStageThatPublishesNothing(t *testing.T)
 	require.Equal(t, []string{"golden-rust"}, report.Revision.Dirty)
 	require.Len(t, f.runInputs, 1)
 	require.Empty(t, f.published)
+}
+
+func TestAReleaseNamesAFileOfUnknownOriginAlsoWhenGitIgnoresItOrItStandsAtTheRoot(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".forge"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "golden-rust"), 0o750))
+
+	for name, content := range map[string]string{
+		".forge/dependency-locks.json": `{"version":1,"locks":[{"path":"Cargo.lock"},{"path":"golden-rust/go.mod"},{"path":"another-member/go.mod"}]}`,
+		"Cargo.lock":                   "a version of a person\n",
+		"golden-rust/go.mod":           "module ignored\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(content), 0o600))
+	}
+
+	git := gitAt(t, "abc")
+	git.EXPECT().ChangedFiles(mock.Anything, filepath.Join(root, "golden-rust")).Return([]string{}, nil).Once()
+
+	f := newFakeEngines(t)
+
+	_, err := reconcile(t, f.caller(), git, clock()).
+		Apply(context.Background(), releasingPipeline(), root, reconcilecontroller.Options{})
+	require.ErrorIs(t, err, reconcilecontroller.ErrUncommittedWork)
+	require.ErrorContains(t, err, "\n  Cargo.lock at the root of the workspace\n  golden-rust: go.mod\n")
+	require.Empty(t, f.runInputs)
+}
+
+func TestAnotherContentOfAFileAtTheRootIsAnotherRevision(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".forge"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "dependency-locks.json"),
+		[]byte(`{"version":1,"locks":[{"path":"Cargo.lock"}]}`), 0o600))
+
+	ids := map[string]bool{}
+
+	for _, content := range []string{"one\n", "two\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "Cargo.lock"), []byte(content), 0o600))
+
+		report, err := reconcile(t, newFakeEngines(t).caller(), gitAt(t, "abc"), clock()).
+			Apply(context.Background(), releasingPipeline(), root, reconcilecontroller.Options{Stage: "build"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"Cargo.lock"}, report.Revision.Dirty)
+
+		ids[report.Revision.ID] = true
+	}
+
+	require.Len(t, ids, 2)
 }
 
 func TestUncommittedWorkIsNoMistakeWhenNothingGetsReleased(t *testing.T) {

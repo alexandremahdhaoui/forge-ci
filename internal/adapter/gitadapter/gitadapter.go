@@ -43,6 +43,7 @@ type Git interface {
 	SubjectsSince(ctx context.Context, dir, tag string) ([]string, error)
 	WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error)
 	ChangedFiles(ctx context.Context, dir string, exclude ...string) ([]string, error)
+	Show(ctx context.Context, dir, revision, file string) (content string, found bool, err error)
 	TreeHash(ctx context.Context, dir string, ignore ...string) (string, error)
 	Tag(ctx context.Context, dir, tag, sha string) error
 	TagAt(ctx context.Context, dir, tag string) (string, bool, error)
@@ -213,6 +214,28 @@ func (g *CLI) ChangedFiles(ctx context.Context, dir string, exclude ...string) (
 	}
 
 	return files, nil
+}
+
+func (g *CLI) Show(ctx context.Context, dir, revision, file string) (string, bool, error) {
+	what := fmt.Sprintf("reading %s at %s in %s", file, revision, dir)
+
+	res, err := g.runner.Run(ctx, dir, "git", "show", revision+":"+file)
+	if err != nil {
+		return "", false, fmt.Errorf("%s: %w", what, err)
+	}
+
+	if res.ExitCode == 0 {
+		return res.Stdout, true, nil
+	}
+
+	stderr := strings.ToLower(res.Stderr)
+	for _, absent := range []string{"does not exist", "exists on disk, but not in", "invalid object name 'head'"} {
+		if strings.Contains(stderr, absent) {
+			return "", false, nil
+		}
+	}
+
+	return "", false, fmt.Errorf("%s: git exited %d: %s", what, res.ExitCode, strings.TrimSpace(res.Stderr))
 }
 
 func (g *CLI) WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error) {

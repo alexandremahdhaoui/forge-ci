@@ -71,7 +71,7 @@ func (c *Controller) Poll(ctx context.Context, spec map[string]any) (citypes.Tri
 
 	parts := make([]string, 0, len(watched))
 
-	record, err := factoryadapter.Read(c.fs, ".")
+	record, err := factoryadapter.Read(ctx, c.fs, c.git.Show, ".", nil)
 	if err != nil {
 		return citypes.TriggerOutput{}, err
 	}
