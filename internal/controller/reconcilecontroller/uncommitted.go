@@ -113,7 +113,8 @@ func (c *Controller) refuseUncommittedWork(
 	text.WriteString("commit them. forge-factory excuses only a file that no person changed. " +
 		"To let it write such a file again, put the content of git back and run forge-factory sync. " +
 		"When git does not hold the file at all, delete it and run the same command. " +
-		"Change forge-ci.yaml and forge-factory.yaml in the directory workspace of the factory repository, commit them there and copy them to the root")
+		"Change forge-ci.yaml and forge-factory.yaml in the directory workspace of the factory repository, commit them there and copy them to the root. " +
+		"When no repository holds such a file in its directory workspace, add it to the factory repository")
 
 	if first := p.Stages[0]; !hasArtifactEngine(index, first) {
 		fmt.Fprintf(&text, "\nto test this work without a release, run: forge-ci apply --stage %s", first.Name)

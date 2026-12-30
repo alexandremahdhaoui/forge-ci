@@ -526,10 +526,27 @@ func TestUntrackedBuildOutputNeverSettles(t *testing.T) {
 			"This is why a repo must gitignore its own output.")
 }
 
+func commitTheSourcesOfTheFilesAtTheRoot(t *testing.T, root, repo string, names ...string) {
+	t.Helper()
+
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "workspace"), 0o750))
+
+	for _, name := range names {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "workspace", name), content, 0o600))
+	}
+
+	mustRun(t, repo, "git", "add", "workspace")
+	mustRun(t, repo, "git", "commit", "-m", "the sources of the files at the root")
+}
+
 func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	root, statePath := bareWorkspace(t, "true")
 	config := filepath.Join(root, "forge-ci.yaml")
 	repo := filepath.Join(root, "demo-repo")
+
+	commitTheSourcesOfTheFilesAtTheRoot(t, root, repo, "forge-ci.yaml")
 
 	generate := func(content, inGit string) {
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte(content), 0o600))

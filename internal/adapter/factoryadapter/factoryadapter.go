@@ -26,16 +26,18 @@ import (
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
+	"sigs.k8s.io/yaml"
 )
 
 const (
 	GeneratedPath = ".forge/factory-generated.json"
 	LocksPath     = ".forge/dependency-locks.json"
 
+	factoryFile     = "forge-factory.yaml"
 	sourceDirectory = "workspace"
 )
 
-var copiesAtTheRoot = []string{"forge-ci.yaml", "forge-factory.yaml"}
+var copiesAtTheRoot = []string{"forge-ci.yaml", factoryFile}
 
 type Record struct {
 	WrittenByTheFactory map[string][]string
@@ -132,7 +134,58 @@ func (r reader) recordedFiles() (map[string]recordedFile, error) {
 	return files, nil
 }
 
-func (r reader) addTheChangedCopies(ctx context.Context, members []string, changed map[string]string) error {
+func (r reader) clonedMembers() ([]string, error) {
+	target := filepath.Join(r.root, factoryFile)
+
+	exists, err := r.fs.Exists(target)
+	if err != nil || !exists {
+		return nil, err
+	}
+
+	raw, err := r.fs.ReadFile(target)
+	if err != nil {
+		return nil, err
+	}
+
+	var factory struct {
+		Repos []struct {
+			Name string `json:"name"`
+		} `json:"repos"`
+	}
+
+	if err := yaml.Unmarshal(raw, &factory); err != nil {
+		return nil, fmt.Errorf("reading the members in %s: %w", factoryFile, err)
+	}
+
+	var cloned []string
+
+	for _, repo := range factory.Repos {
+		exists, err := r.fs.Exists(filepath.Join(r.root, repo.Name, ".git"))
+		if err != nil {
+			return nil, err
+		}
+
+		if exists {
+			cloned = append(cloned, repo.Name)
+		}
+	}
+
+	return cloned, nil
+}
+
+func (r reader) addTheChangedCopies(ctx context.Context, repos []string, changed map[string]string) error {
+	ofAFactory, err := r.fs.Exists(filepath.Join(r.root, filepath.FromSlash(GeneratedPath)))
+	if err != nil {
+		return err
+	}
+
+	cloned, err := r.clonedMembers()
+	if err != nil {
+		return err
+	}
+
+	members := slices.Concat(repos, cloned)
+
 	for _, name := range copiesAtTheRoot {
 		digest, err := r.digestOf(name)
 		if err != nil {
@@ -156,7 +209,9 @@ func (r reader) addTheChangedCopies(ctx context.Context, members []string, chang
 			}
 		}
 
-		if len(sources) > 0 && !slices.Contains(sources, digest) {
+		needsASource := ofAFactory || len(sources) > 0
+
+		if needsASource && !slices.Contains(sources, digest) {
 			changed[name] = digest
 		}
 	}

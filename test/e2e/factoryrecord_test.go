@@ -97,6 +97,7 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 	mustRun(t, repo, "git", "add", ".")
 	mustRun(t, repo, "git", "commit", "-m", "a member with an older version")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "forge-factory.yaml"), []byte(factoryYAML), 0o600))
+	commitTheSourcesOfTheFilesAtTheRoot(t, root, repo, "forge-ci.yaml", "forge-factory.yaml")
 
 	mustRun(t, root, "forge-factory", "sync")
 	mustRun(t, repo, "git", "add", ".gitignore")
@@ -169,6 +170,7 @@ func TestARealFactoryNamesAGoModThatGitIgnoresAndThatAPersonWrote(t *testing.T) 
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "forge-factory.yaml"), []byte(factoryYAML), 0o600))
+	commitTheSourcesOfTheFilesAtTheRoot(t, root, repo, "forge-ci.yaml", "forge-factory.yaml")
 	mustRun(t, root, "forge-factory", "sync")
 
 	gitignore, err := os.ReadFile(filepath.Join(repo, ".gitignore"))

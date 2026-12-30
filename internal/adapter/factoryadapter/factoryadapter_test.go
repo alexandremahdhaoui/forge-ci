@@ -134,11 +134,51 @@ func TestAFileAtTheRootThatThePersonChangedIsNamed(t *testing.T) {
 	want := map[string]string{}
 
 	for _, name := range []string{"go.work", "Cargo.lock", "forge-ci.yaml", "forge-factory.yaml"} {
-		write(t, root, name, "a person")
-		want[name] = digestOf("a person")
+		write(t, root, name, "name: a person")
+		want[name] = digestOf("name: a person")
 
 		require.Equal(t, want, read(t, root, git, "one", "two").OfUnknownOrigin)
 	}
+}
+
+func TestAChangedCopyIsNamedAlsoWhenThePipelineDoesNotListTheFactoryRepository(t *testing.T) {
+	t.Parallel()
+
+	const factory = "repos:\n  - name: one\n  - name: the-factory\n  - name: not-cloned\n"
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.GeneratedPath, `{"files": []}`)
+	write(t, root, "forge-factory.yaml", factory)
+	write(t, root, "forge-ci.yaml", "name: one")
+	write(t, root, "one/.git/HEAD", "")
+	write(t, root, "the-factory/.git/HEAD", "")
+
+	git := committed{"the-factory/workspace/forge-ci.yaml": "name: one", "the-factory/workspace/forge-factory.yaml": factory}
+	require.Empty(t, read(t, root, git, "one").OfUnknownOrigin)
+
+	write(t, root, "forge-ci.yaml", "name: a person")
+	require.Equal(t, map[string]string{"forge-ci.yaml": digestOf("name: a person")}, read(t, root, git, "one").OfUnknownOrigin)
+}
+
+func TestACopyWithoutASourceInAWorkspaceOfAFactoryIsNamed(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, "forge-ci.yaml", "name: one")
+	require.Empty(t, read(t, root, committed{}, "one").OfUnknownOrigin, "no factory wrote this workspace")
+
+	write(t, root, factoryadapter.GeneratedPath, `{"files": []}`)
+	require.Equal(t, map[string]string{"forge-ci.yaml": digestOf("name: one")}, read(t, root, committed{}, "one").OfUnknownOrigin)
+}
+
+func TestAFactoryFileThatNobodyCanReadIsAnErrorWithItsName(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, "forge-factory.yaml", "repos: 3")
+
+	_, err := factoryadapter.Read(t.Context(), fsadapter.New(), committed{}.show(root), root, nil)
+	require.ErrorContains(t, err, "reading the members in forge-factory.yaml")
 }
 
 func TestAFileThatIsNotThereAndAFileOfTheFactoryItselfAreNoQuestion(t *testing.T) {
