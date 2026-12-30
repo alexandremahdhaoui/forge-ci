@@ -67,3 +67,18 @@ func TestAPersonCanTestUncommittedWorkInAStageThatPublishesNothing(t *testing.T)
 	require.Len(t, f.runInputs, 1)
 	require.Empty(t, f.published)
 }
+
+func TestUncommittedWorkIsNoMistakeWhenNothingGetsReleased(t *testing.T) {
+	f := newFakeEngines(t)
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HeadSHA(mock.Anything, mock.Anything).Return("abc", nil).Maybe()
+	git.EXPECT().WorktreeHash(mock.Anything, mock.Anything).Return("wt1", nil).Maybe()
+	git.EXPECT().LatestTag(mock.Anything, mock.Anything, mock.Anything).Return("v0.2.4", nil).Maybe()
+	git.EXPECT().SubjectsSince(mock.Anything, mock.Anything, "v0.2.4").Return([]string{}, nil).Once()
+
+	report, err := reconcile(t, f.caller(), git, clock()).
+		Apply(context.Background(), releasingPipeline(), "/work", reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
+	require.NoError(t, err)
+	require.True(t, report.Skipped)
+}

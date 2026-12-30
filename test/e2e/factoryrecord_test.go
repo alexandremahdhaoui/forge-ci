@@ -99,7 +99,6 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "forge-factory.yaml"), []byte(factoryYAML), 0o600))
 
 	mustRun(t, root, "forge-factory", "sync")
-	mustRun(t, root, "forge-factory", "lock", "--offline")
 	mustRun(t, repo, "git", "add", ".gitignore")
 	mustRun(t, repo, "git", "commit", "-m", "the paths that the factory ignores")
 
@@ -122,5 +121,17 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 		out, _ := run(t, root, "forge-ci", "apply", "--config", config)
 		require.Contains(t, out, "-dirty", "a change of a person in %s stays visible", name)
 		require.NoError(t, os.WriteFile(filepath.Join(repo, name), written, 0o600))
+	}
+
+	goMod, err := os.ReadFile(filepath.Join(repo, "go.mod"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"),
+		append(goMod, "\nreplace github.com/spf13/pflag => ../another\n"...), 0o600))
+
+	for range 2 {
+		mustRun(t, root, "forge-factory", "lock", "--offline")
+
+		out, _ := run(t, root, "forge-ci", "apply", "--config", config)
+		require.Contains(t, out, "-dirty", "a lock does not turn the change of a person into its own")
 	}
 }

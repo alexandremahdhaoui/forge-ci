@@ -63,7 +63,8 @@ func (c *Controller) refuseUncommittedWork(
 		fmt.Fprintf(&text, "  %s: %s\n", repo, strings.Join(files, ", "))
 	}
 
-	text.WriteString("commit them. when forge-factory wrote them, run forge-factory lock, which records their digests")
+	text.WriteString("commit them. forge-factory excuses only a file that no person changed: " +
+		"to let it write such a file again, put the content of git back and run forge-factory sync")
 
 	if first := p.Stages[0]; !hasArtifactEngine(index, first) {
 		fmt.Fprintf(&text, "\nto test this work without a release, run: forge-ci apply --stage %s", first.Name)
