@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -31,12 +32,12 @@ type Result struct {
 
 type Runner interface {
 	Run(ctx context.Context, dir, name string, args ...string) (Result, error)
-	// RunEnv adds to the inherited environment rather than replacing it, so
-	// a command still finds its toolchain on PATH.
 	RunEnv(ctx context.Context, dir string, env map[string]string, name string, args ...string) (Result, error)
 }
 
-type OS struct{}
+type OS struct {
+	live *liveLog
+}
 
 var _ Runner = OS{}
 
@@ -48,7 +49,7 @@ func (o OS) Run(ctx context.Context, dir, name string, args ...string) (Result, 
 	return o.RunEnv(ctx, dir, nil, name, args...)
 }
 
-func (OS) RunEnv(
+func (o OS) RunEnv(
 	ctx context.Context,
 	dir string,
 	env map[string]string,
@@ -67,6 +68,17 @@ func (OS) RunEnv(
 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+
+	if o.live != nil {
+		secrets := secretsOf(cmd.Env)
+
+		shownOut, shownErr := o.live.lines(dir, secrets), o.live.lines(dir, secrets)
+		defer shownOut.end()
+		defer shownErr.end()
+
+		cmd.Stdout = io.MultiWriter(&stdout, shownOut)
+		cmd.Stderr = io.MultiWriter(&stderr, shownErr)
+	}
 
 	err := cmd.Run()
 	res := Result{Stdout: stdout.String(), Stderr: stderr.String()}

@@ -398,10 +398,11 @@ func TestTheOtherVerbsStillWorkInsideApply(t *testing.T) {
 		Run(context.Background(), []string{"bootstrap", "--config", write(t, minimal)}))
 }
 
-func TestAFailingRunPrintsItsOutput(t *testing.T) {
+func TestAnApplyNamesAFailedRunAndDoesNotRepeatTheOutputThatTheLogHoldsAlready(t *testing.T) {
 	var out bytes.Buffer
 
 	report := blockedReport()
+	report.Stages[0].Runs[0].Message = "target exited 1"
 	report.Stages[0].Runs[0].Output = "two tests failed\nsecond line\n"
 
 	r := clidrivermock.NewMockReconciler(t)
@@ -409,6 +410,21 @@ func TestAFailingRunPrintsItsOutput(t *testing.T) {
 
 	err := clidriver.New(&out, r).Run(context.Background(), []string{"apply", "--config", write(t, minimal)})
 	require.ErrorIs(t, err, clidriver.ErrBlocked)
+	require.Contains(t, out.String(), "failed (target exited 1)")
+	require.NotContains(t, out.String(), "two tests failed")
+}
+
+func TestTheStatusPrintsTheKeptOutputOfAFailedRun(t *testing.T) {
+	var out bytes.Buffer
+
+	report := blockedReport()
+	report.Stages[0].Runs[0].Output = "two tests failed\nsecond line\n"
+
+	r := clidrivermock.NewMockReconciler(t)
+	r.EXPECT().Status(mock.Anything, mock.Anything, mock.Anything).Return(report, nil).Once()
+
+	require.NoError(t, clidriver.New(&out, r).
+		Run(context.Background(), []string{"status", "--config", write(t, minimal)}))
 	require.Contains(t, out.String(), "    | two tests failed")
 	require.Contains(t, out.String(), "    | second line")
 }

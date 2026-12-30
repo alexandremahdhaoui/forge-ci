@@ -17,6 +17,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
@@ -29,10 +32,16 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
+func survivesAClosedLog() {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+}
+
 func NewHandlers() Handlers {
+	survivesAClosedLog()
+
 	files := fsadapter.New()
-	runner := execadapter.New()
-	ctrl, built := computecontroller.New(runner, forgeadapter.New(files), files, gitadapter.New(runner), time.Now)
+	ctrl, built := computecontroller.New(
+		execadapter.NewLive(os.Stderr), forgeadapter.New(files), files, gitadapter.New(execadapter.New()), time.Now)
 	artifactDir, artifactDirBuilt := artifactdircontroller.New(files)
 
 	return Handlers{

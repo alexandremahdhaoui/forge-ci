@@ -44,8 +44,6 @@ var (
 	ErrNoVerify = errors.New("this build cannot verify a signature")
 )
 
-// retiredPhases maps a phase name a workflow rendered by an earlier
-// forge-ci may still carry to the name it has now.
 var retiredPhases = map[string]string{
 	"reconcile": reconcilecontroller.PhaseSelfReconcile,
 	"intent":    reconcilecontroller.PhaseEvaluate,
@@ -58,17 +56,10 @@ type Reconciler interface {
 	Poll(context.Context, config.Pipeline, string) (citypes.TriggerOutput, error)
 }
 
-// Publisher tags a commit and releases it. The generated release workflow
-// calls this rather than a CLI the image may not carry, so the idempotency
-// rule lives in a controller with a test instead of in a shell `if`.
 type Publisher interface {
 	Publish(ctx context.Context, dir, repo, tag, sha string) (releasecontroller.Report, error)
 }
 
-// GitHubFor builds the controller that reaches GitHub. It is a function
-// because the credential is named by a flag, so nothing can be constructed
-// until the flags are parsed - which is also what keeps the token out of
-// every code path that does not need one.
 type GitHubFor func(tokenEnv, apiBaseURL string) Publisher
 
 type Verifier interface {
@@ -87,8 +78,6 @@ func New(out io.Writer, reconciler Reconciler) *Driver {
 	return &Driver{out: out, reconciler: reconciler}
 }
 
-// WithGitHub wires the verb the generated release workflow calls. A build
-// without it still runs every pipeline verb and refuses that one by name.
 func (d *Driver) WithGitHub(github GitHubFor) *Driver {
 	d.github = github
 
@@ -219,11 +208,6 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf("parsing flags: %w", err)
 	}
 
-	// A rendered workflow carries the phase names of the forge-ci that
-	// rendered it, and the job that re-renders it is the first phase. So a
-	// spelling this binary retired must still reach that phase, or a
-	// pipeline that adopts a new image can never converge its own
-	// workflow: golden run 24 died exactly there.
 	if renamed, ok := retiredPhases[*phase]; ok {
 		*phase = renamed
 	}
@@ -233,9 +217,6 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 			"%w: --phase %q is not one of %s", ErrUsage, *phase, strings.Join(reconcilecontroller.Phases, ", "))
 	}
 
-	// A narrowed stage run is a stages phase and nothing else: the other
-	// phases have no stage to name, and a substage without a stage names
-	// nothing.
 	if *stage != "" && *phase != reconcilecontroller.PhaseStages {
 		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
 			"%w: --stage needs --phase %s", ErrUsage, reconcilecontroller.PhaseStages)
@@ -246,9 +227,6 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 			"%w: --substage needs --stage", ErrUsage)
 	}
 
-	// A run proves one set of commits, and only the phases after the
-	// evaluate one can be told which: the evaluate phase is what decides it,
-	// and a whole apply holds it in hand from its first stage to its last.
 	if *revision != "" && *phase != reconcilecontroller.PhaseStages {
 		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
 			"%w: --revision needs --phase %s; every other phase resolves its own",
@@ -266,21 +244,6 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 		return config.Pipeline{}, "", opts, err
 	}
 
-	// The root is absolute from here on, whichever way it arrived. It
-	// reaches every engine as spec["root"], and an engine joins paths from
-	// it that only mean one place while it is absolute: the member
-	// checkouts it runs git in, and the asset files it reads to upload.
-	//
-	// With --root . every join looks clean and means whatever directory the
-	// process happens to be in. An engine that changed directory, or one
-	// started somewhere else, then resolves a relative asset path against
-	// the wrong place and the release fails on a file that is sitting on
-	// disk. It fails at the last step, after the build and publish stages
-	// have passed and the tags are already cut.
-	//
-	// Deriving the root from the config file already absolutised it. An
-	// explicit one took the other branch and stayed relative, which is the
-	// form the operator runbook tells people to type.
 	if *root == "" {
 		abs, err := filepath.Abs(*path)
 		if err != nil {
@@ -300,18 +263,18 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 
 func (d *Driver) reportOf(
 	run func() (reconcilecontroller.Report, error),
-	failWhenBlocked bool,
+	applied bool,
 ) error {
 	report, err := run()
 	if err != nil {
 		return err
 	}
 
-	if err := d.write(render(report)); err != nil {
+	if err := d.write(render(report, applied)); err != nil {
 		return err
 	}
 
-	if failWhenBlocked && !report.Advanced() {
+	if applied && !report.Advanced() {
 		return fmt.Errorf("%w: %s", ErrBlocked, blockedReason(report))
 	}
 
@@ -339,12 +302,9 @@ func describe(p config.Pipeline) string {
 	return b.String()
 }
 
-func render(report reconcilecontroller.Report) string {
+func render(report reconcilecontroller.Report, outputIsInTheLog bool) string {
 	var b strings.Builder
 
-	// A plan says so on its first line and never prints a revision, because
-	// it resolved none. An operator reading a wall of actions has to be able
-	// to tell at a glance whether they already happened.
 	if report.Planned {
 		b.WriteString("this is a plan, nothing was written\n")
 
@@ -357,13 +317,6 @@ func render(report reconcilecontroller.Report) string {
 		return b.String()
 	}
 
-	// The superseded report comes first and reads as its own thing. It is
-	// not a failure and the exit status says so, so the only way an operator
-	// learns why no stage ran is by reading this.
-	//
-	// Its last line is the machine-readable word a rendered workflow reads,
-	// the same contract the evaluate phase keeps: the job after the reconcile
-	// runs only when the reconcile converged.
 	if report.Superseded {
 		b.WriteString("reconcile changed this pipeline's own resources and settled them\n")
 		b.WriteString("this run is superseded by the run those changes trigger\n")
@@ -373,9 +326,6 @@ func render(report reconcilecontroller.Report) string {
 		return b.String()
 	}
 
-	// A self-reconcile phase that found no drift says so on its last line,
-	// the same word a superseded one prints in the other case, so a rendered
-	// workflow reads one line either way.
 	if report.Reconciliation != "" {
 		writeActions(&b, report.Actions)
 		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseSelfReconcile, report.Reconciliation)
@@ -385,9 +335,6 @@ func render(report reconcilecontroller.Report) string {
 
 	fmt.Fprintf(&b, "revision %s\n", report.Revision.ID)
 
-	// A skipped run says why on its own line and ends there: no stage ran
-	// and nothing was tagged. The last line is the machine-readable word a
-	// rendered workflow reads to skip the jobs that follow.
 	if report.Skipped {
 		fmt.Fprintf(&b, "skipped: %s\n", report.Reason)
 		writeActions(&b, report.Actions)
@@ -396,8 +343,6 @@ func render(report reconcilecontroller.Report) string {
 		return b.String()
 	}
 
-	// An evaluate phase that found work says so as its last line, the same
-	// word a skip prints, so a rendered workflow reads one line either way.
 	if report.Evaluation != "" {
 		writeActions(&b, report.Actions)
 		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseEvaluate, report.Evaluation)
@@ -405,10 +350,6 @@ func render(report reconcilecontroller.Report) string {
 		return b.String()
 	}
 
-	// Nothing new reads as its own thing, up front: every run below was
-	// answered from the recorded state, so this apply executed nothing. A
-	// serialized duplicate - the second dispatch of one push wave - lands
-	// here, and without this line it reads like a build that did work.
 	if report.NothingNew {
 		fmt.Fprintf(&b, "nothing new: revision %s already ran green; every run below was reused from the recorded state\n",
 			report.Revision.ID)
@@ -434,7 +375,7 @@ func render(report reconcilecontroller.Report) string {
 
 			fmt.Fprintln(&b)
 
-			if run.Status == citypes.StatusFailed && run.Output != "" {
+			if !outputIsInTheLog && run.Status == citypes.StatusFailed && run.Output != "" {
 				for _, line := range strings.Split(strings.TrimRight(run.Output, "\n"), "\n") {
 					fmt.Fprintf(&b, "    | %s\n", line)
 				}
@@ -466,8 +407,6 @@ func render(report reconcilecontroller.Report) string {
 	return b.String()
 }
 
-// writeActions indents every action, splitting the ones that carry more than
-// one line. A settle reports one line per repo it pushed.
 func writeActions(b *strings.Builder, actions []string) {
 	for _, action := range actions {
 		for _, line := range strings.Split(strings.TrimRight(action, "\n"), "\n") {
