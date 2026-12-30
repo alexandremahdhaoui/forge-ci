@@ -16,17 +16,11 @@ package execadapter
 
 import (
 	"bytes"
-	"cmp"
 	"io"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
-
-	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
-
-const shortestSecret = 8
 
 type liveLog struct {
 	mu  sync.Mutex
@@ -79,36 +73,4 @@ func (l *liveLines) show(lines string) {
 	defer l.log.mu.Unlock()
 
 	_, _ = io.WriteString(l.log.out, shown.String())
-}
-
-func secretsOf(environment []string) *strings.Replacer {
-	var secrets []string
-
-	for _, variable := range environment {
-		name, value, _ := strings.Cut(variable, "=")
-		if !namesASecret(name) {
-			continue
-		}
-
-		for line := range strings.Lines(value) {
-			if line = strings.TrimSpace(line); len(line) >= shortestSecret {
-				secrets = append(secrets, line)
-			}
-		}
-	}
-
-	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-
-	var pairs []string
-	for _, secret := range secrets {
-		pairs = append(pairs, secret, citypes.Redacted)
-	}
-
-	return strings.NewReplacer(pairs...)
-}
-
-func namesASecret(name string) bool {
-	return slices.ContainsFunc([]string{"TOKEN", "SECRET", "PASSWORD", "KEY"}, func(end string) bool {
-		return strings.HasSuffix(strings.ToUpper(name), end)
-	})
 }

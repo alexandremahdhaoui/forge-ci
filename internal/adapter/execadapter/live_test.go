@@ -98,6 +98,17 @@ func TestAShownLineHidesEachSecretOfTheEnvironment(t *testing.T) {
 	require.NotRegexp(t, regexp.MustCompile(`secret|and-more|PRIVATE|MIGH`), shown.String())
 }
 
+func TestAShownLineHidesTheBase64FormOfASecret(t *testing.T) {
+	t.Setenv("FORGE_CI_GITHUB_TOKEN", "first-secret-value")
+
+	var shown bytes.Buffer
+
+	_, err := execadapter.NewLive(&shown).Run(context.Background(), repository(t, "golden-go"),
+		"sh", "-c", `printf %s "$FORGE_CI_GITHUB_TOKEN" | base64; echo "$FORGE_CI_GITHUB_TOKEN" | base64`)
+	require.NoError(t, err)
+	require.Equal(t, "golden-go | [redacted]\ngolden-go | [redacted]Cg==\n", shown.String())
+}
+
 func TestTheKeptOutputOfALiveRunnerHidesEachSecretToo(t *testing.T) {
 	t.Setenv("FORGE_CI_GITHUB_TOKEN", "first-secret")
 

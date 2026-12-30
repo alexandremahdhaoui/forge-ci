@@ -14,9 +14,18 @@
 
 package citypes
 
-import "os"
+import (
+	"cmp"
+	"encoding/base64"
+	"os"
+	"slices"
+	"strings"
+)
 
-const Redacted = "[redacted]"
+const (
+	Redacted       = "[redacted]"
+	shortestSecret = 8
+)
 
 type Secret string
 
@@ -25,3 +34,37 @@ func (Secret) String() string { return Redacted }
 func (Secret) GoString() string { return Redacted }
 
 func SecretFromEnv(variable string) Secret { return Secret(os.Getenv(variable)) }
+
+func HideSecretsOf(environment []string) *strings.Replacer {
+	var secrets []string
+
+	for _, variable := range environment {
+		name, value, _ := strings.Cut(variable, "=")
+		if !namesASecret(name) || len(value) < shortestSecret {
+			continue
+		}
+
+		secrets = append(secrets, base64.StdEncoding.EncodeToString([]byte(value[:len(value)/3*3])))
+
+		for line := range strings.Lines(value) {
+			if line = strings.TrimSpace(line); len(line) >= shortestSecret {
+				secrets = append(secrets, line)
+			}
+		}
+	}
+
+	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+
+	var pairs []string
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, Redacted)
+	}
+
+	return strings.NewReplacer(pairs...)
+}
+
+func namesASecret(name string) bool {
+	return slices.ContainsFunc([]string{"TOKEN", "SECRET", "PASSWORD", "KEY"}, func(end string) bool {
+		return strings.HasSuffix(strings.ToUpper(name), end)
+	})
+}

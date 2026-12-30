@@ -66,4 +66,6 @@ notes: 'A failing target is **not** an error. It returns `status: failed`. An er
 
   name ends with `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. A value with fewer than
 
-  8 characters stays visible.'
+  8 characters stays visible. The base64 form of a value is hidden too, but not
+
+  when it contains line breaks or more text in front of the value.'

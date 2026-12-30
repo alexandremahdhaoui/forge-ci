@@ -16,6 +16,7 @@ package forgeadapter
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -73,6 +74,8 @@ func (s Store) Harvest(dir string, since time.Time) (*citypes.ForgeResult, error
 
 	sort.Strings(names)
 
+	secrets := citypes.HideSecretsOf(os.Environ())
+
 	for _, name := range names {
 		report := store.TestReports[name]
 		if report == nil {
@@ -83,6 +86,7 @@ func (s Store) Harvest(dir string, since time.Time) (*citypes.ForgeResult, error
 			continue
 		}
 
+		report.ErrorMessage = secrets.Replace(report.ErrorMessage)
 		result.TestReports = append(result.TestReports, *report)
 	}
 

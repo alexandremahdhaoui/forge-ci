@@ -22,6 +22,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
 type Result struct {
@@ -72,7 +74,7 @@ func (o OS) RunEnv(
 	secrets := strings.NewReplacer()
 
 	if o.live != nil {
-		secrets = secretsOf(cmd.Env)
+		secrets = citypes.HideSecretsOf(cmd.Env)
 
 		shownOut, shownErr := o.live.lines(dir, secrets), o.live.lines(dir, secrets)
 		defer shownOut.end()

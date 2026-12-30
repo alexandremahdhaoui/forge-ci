@@ -138,3 +138,20 @@ func TestAZeroSinceTakesEverything(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.TestReports, 2)
 }
+
+func TestTheErrorMessageOfAReportHidesEachSecretOfTheEnvironment(t *testing.T) {
+	t.Setenv("FORGE_CI_GITHUB_TOKEN", "first-secret")
+
+	dir := writeStore(t, `
+testReports:
+  unit:
+    id: u1
+    stage: unit
+    status: failed
+    errorMessage: cloning with first-secret failed
+`)
+
+	result, err := forgeadapter.New(fsadapter.New()).Harvest(dir, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, "cloning with [redacted] failed", result.TestReports[0].ErrorMessage)
+}
