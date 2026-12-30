@@ -45,6 +45,12 @@ after it run only on `proceed`. It also mints the revision, so every job of
 the run answers to one identity from the first stage to the last; whether
 those commits were PROVEN is what the run records and the release say.
 
+A pipeline with a stage that publishes needs committed files. `evaluate` and a
+complete `apply` name each changed file and stop before the first stage. A
+changed file is excused only when forge-factory recorded its digest and the
+file still has this digest. `apply --stage <name>` alone tests uncommitted work
+in a stage that publishes nothing.
+
 There is no release phase. A release is a substage that names an artifact
 engine, so it runs where the pipeline puts it, under `stages` like anything
 else. Substages of one stage run at the same time, so a release goes in a
@@ -52,8 +58,8 @@ stage of its own after the one that builds: stage order is what holds it
 behind a green build, and the loop stops at the first stage that does not
 advance.
 
-The `stages` phase cuts further. `--stage <name>` runs one stage, and
-refuses until the stage before it has advanced. `--stage <name> --substage
+The `stages` phase cuts further. `--phase stages --stage <name>` runs one
+stage, and refuses until the stage before it has advanced. `--stage <name> --substage
 <name>` runs one substage and its gates and decides nothing. That is what
 lets a compute engine render one job per stage, or one per substage.
 

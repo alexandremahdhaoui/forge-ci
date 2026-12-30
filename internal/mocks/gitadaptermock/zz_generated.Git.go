@@ -175,6 +175,93 @@ func (_c *MockGit_Branch_Call) RunAndReturn(run func(ctx context.Context, dir st
 	return _c
 }
 
+// ChangedFiles provides a mock function for the type MockGit
+func (_mock *MockGit) ChangedFiles(ctx context.Context, dir string, exclude ...string) ([]string, error) {
+	// string
+	_va := make([]any, len(exclude))
+	for _i := range exclude {
+		_va[_i] = exclude[_i]
+	}
+	var _ca []any
+	_ca = append(_ca, ctx, dir)
+	_ca = append(_ca, _va...)
+	ret := _mock.Called(_ca...)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ChangedFiles")
+	}
+
+	var r0 []string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, ...string) ([]string, error)); ok {
+		return returnFunc(ctx, dir, exclude...)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, ...string) []string); ok {
+		r0 = returnFunc(ctx, dir, exclude...)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, ...string) error); ok {
+		r1 = returnFunc(ctx, dir, exclude...)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockGit_ChangedFiles_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ChangedFiles'
+type MockGit_ChangedFiles_Call struct {
+	*mock.Call
+}
+
+// ChangedFiles is a helper method to define mock.On call
+//   - ctx context.Context
+//   - dir string
+//   - exclude ...string
+func (_e *MockGit_Expecter) ChangedFiles(ctx any, dir any, exclude ...any) *MockGit_ChangedFiles_Call {
+	return &MockGit_ChangedFiles_Call{Call: _e.mock.On("ChangedFiles",
+		append([]any{ctx, dir}, exclude...)...)}
+}
+
+func (_c *MockGit_ChangedFiles_Call) Run(run func(ctx context.Context, dir string, exclude ...string)) *MockGit_ChangedFiles_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 []string
+		variadicArgs := make([]string, len(args)-2)
+		for i, a := range args[2:] {
+			if a != nil {
+				variadicArgs[i] = a.(string)
+			}
+		}
+		arg2 = variadicArgs
+		run(
+			arg0,
+			arg1,
+			arg2...,
+		)
+	})
+	return _c
+}
+
+func (_c *MockGit_ChangedFiles_Call) Return(strings []string, err error) *MockGit_ChangedFiles_Call {
+	_c.Call.Return(strings, err)
+	return _c
+}
+
+func (_c *MockGit_ChangedFiles_Call) RunAndReturn(run func(ctx context.Context, dir string, exclude ...string) ([]string, error)) *MockGit_ChangedFiles_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Clone provides a mock function for the type MockGit
 func (_mock *MockGit) Clone(ctx context.Context, url string, dir string) error {
 	ret := _mock.Called(ctx, url, dir)

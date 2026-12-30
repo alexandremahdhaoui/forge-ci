@@ -235,9 +235,19 @@ func (c *Controller) applyPhases(
 	var decision releaseDecision
 
 	if phase == PhaseAll || phase == PhaseEvaluate {
-		decision, err = c.decideRelease(ctx, p, index, root, revision)
-		if err != nil {
-			return Report{}, err
+		publishing := publishingStage(p, index, opts.Stage)
+
+		if opts.Stage == "" || publishing != "" {
+			decision, err = c.decideRelease(ctx, p, index, root, revision)
+			if err != nil {
+				return Report{}, err
+			}
+		}
+
+		if publishing != "" && !decision.Skip {
+			if err := c.refuseUncommittedWork(ctx, p, index, root, revision, publishing); err != nil {
+				return Report{}, err
+			}
 		}
 
 		if phase == PhaseEvaluate {

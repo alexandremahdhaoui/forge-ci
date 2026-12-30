@@ -198,7 +198,8 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 	phase := fs.String("phase", "",
 		"run one part of the apply: self-reconcile, evaluate or stages. Empty runs the whole loop")
 	stage := fs.String("stage", "",
-		"with --phase stages: run this one stage, after the stage before it has a green record")
+		"run this one stage, after the stage before it has a green record. "+
+			"Without --phase it also reconciles, and it accepts uncommitted work when the stage publishes nothing")
 	substage := fs.String("substage", "",
 		"with --stage: run this one substage and its gates, and decide nothing for the stage")
 	revision := fs.String("revision", "",
@@ -217,9 +218,9 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 			"%w: --phase %q is not one of %s", ErrUsage, *phase, strings.Join(reconcilecontroller.Phases, ", "))
 	}
 
-	if *stage != "" && *phase != reconcilecontroller.PhaseStages {
+	if *stage != "" && *phase != "" && *phase != reconcilecontroller.PhaseStages {
 		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
-			"%w: --stage needs --phase %s", ErrUsage, reconcilecontroller.PhaseStages)
+			"%w: --stage works alone or with --phase %s", ErrUsage, reconcilecontroller.PhaseStages)
 	}
 
 	if *substage != "" && *stage == "" {

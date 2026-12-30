@@ -700,3 +700,13 @@ func TestWorktreeHashExcludesTheNamedPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+func TestTheChangedFilesAreTheNamesWithoutTheMarksOfGit(t *testing.T) {
+	r := execadaptermock.NewMockRunner(t)
+	r.EXPECT().Run(mock.Anything, "/repo", "git", "status", "--porcelain", "--", ".", ":(exclude)go.sum").
+		Return(ok(" M go.mod\n?? a new file.txt\n"), nil).Once()
+
+	files, err := gitadapter.New(r).ChangedFiles(context.Background(), "/repo", "go.sum")
+	require.NoError(t, err)
+	require.Equal(t, []string{"go.mod", "a new file.txt"}, files)
+}

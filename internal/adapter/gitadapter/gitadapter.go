@@ -42,6 +42,7 @@ type Git interface {
 	LatestTag(ctx context.Context, dir, prefix string) (string, error)
 	SubjectsSince(ctx context.Context, dir, tag string) ([]string, error)
 	WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error)
+	ChangedFiles(ctx context.Context, dir string, exclude ...string) ([]string, error)
 	TreeHash(ctx context.Context, dir string, ignore ...string) (string, error)
 	Tag(ctx context.Context, dir, tag, sha string) error
 	TagAt(ctx context.Context, dir, tag string) (string, bool, error)
@@ -185,11 +186,37 @@ func (g *CLI) RemoteSHA(ctx context.Context, url, ref string) (string, error) {
 	return fields[0], nil
 }
 
-func (g *CLI) WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error) {
+func allBut(exclude []string) []string {
 	pathspec := []string{"--", "."}
 	for _, path := range exclude {
 		pathspec = append(pathspec, ":(exclude)"+path)
 	}
+
+	return pathspec
+}
+
+func (g *CLI) ChangedFiles(ctx context.Context, dir string, exclude ...string) ([]string, error) {
+	status, err := g.run(ctx, dir, "reading status of "+dir,
+		append([]string{"status", "--porcelain"}, allBut(exclude)...)...)
+	if err != nil {
+		return nil, err
+	}
+
+	const widthOfTheMark = len("?? ")
+
+	files := []string{}
+
+	for line := range strings.Lines(status.Stdout) {
+		if line = strings.TrimRight(line, "\n"); len(line) > widthOfTheMark {
+			files = append(files, line[widthOfTheMark:])
+		}
+	}
+
+	return files, nil
+}
+
+func (g *CLI) WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error) {
+	pathspec := allBut(exclude)
 
 	statusArgs := append([]string{"status", "--porcelain"}, pathspec...)
 

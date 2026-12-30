@@ -618,10 +618,20 @@ func TestARetiredPhaseNameStillReachesItsPhase(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestOneStageRunsWithoutAPhase(t *testing.T) {
+	var out bytes.Buffer
+
+	r := clidrivermock.NewMockReconciler(t)
+	r.EXPECT().Apply(mock.Anything, mock.Anything, mock.Anything, reconcilecontroller.Options{Stage: "build"}).
+		Return(reconcilecontroller.Report{Revision: citypes.Revision{ID: "abc"}}, nil).Once()
+
+	require.NoError(t, clidriver.New(&out, r).Run(context.Background(),
+		[]string{"apply", "--config", write(t, minimal), "--stage", "build"}))
+}
+
 func TestTheStageFlagsNeedEachOther(t *testing.T) {
 	for name, args := range map[string][]string{
-		"stage without the phase":  {"--stage", "build"},
-		"stage on another phase":   {"--phase", "release", "--stage", "build"},
+		"stage on another phase":   {"--phase", "evaluate", "--stage", "build"},
 		"substage without a stage": {"--phase", "stages", "--substage", "default"},
 	} {
 		t.Run(name, func(t *testing.T) {
