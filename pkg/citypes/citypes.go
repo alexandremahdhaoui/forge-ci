@@ -118,7 +118,7 @@ type DeclaredRepo struct {
 
 type DeclareOutput struct {
 	Resources   []Resource `json:"resources"`
-	SecretNames []string   `json:"secretNames,omitempty"`
+	SecretNames []string   `json:"secretNames"`
 }
 
 const DefaultCommitPrefix = "forge-ci:"
@@ -147,7 +147,7 @@ type ReconcileOutput struct {
 	Actions     []string    `json:"actions"`
 	Changed     bool        `json:"changed,omitempty"`
 	Published   bool        `json:"published,omitempty"`
-	SecretNames []string    `json:"secretNames,omitempty"`
+	SecretNames []string    `json:"secretNames"`
 }
 
 type RepoCheckout struct {

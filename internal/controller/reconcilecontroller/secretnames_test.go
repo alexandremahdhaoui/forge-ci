@@ -16,6 +16,7 @@ package reconcilecontroller_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
@@ -64,19 +65,67 @@ func TestAStageReadsTheNamesOfTheReconcileStepAndAsksNoEngineForItsResources(t *
 	require.Equal(t, []string{"DEPLOY_PAT", "LOCAL_PAT", "PUBLISH_PAT"}, f.runInputs[0].SecretNames)
 }
 
-func TestAStageWithoutTheNamesOfTheReconcileStepIsRefused(t *testing.T) {
+func TestAPhaseWithoutTheNamesOfThePhaseBeforeIsRefused(t *testing.T) {
 	f := newFakeEngines(t)
-	delete(f.store, reconcilecontroller.KindOwned+"/"+reconcilecontroller.SecretNamesKey)
-
 	p := pipeline(stage("build", substage("default", []string{"build"})))
 	root := t.TempDir()
+	apply := func(opts reconcilecontroller.Options) error {
+		_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, root, opts)
 
-	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, root,
-		reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
-	require.NoError(t, err)
+		return err
+	}
+	forgetTheNames := func() {
+		for key := range f.store {
+			if strings.HasPrefix(key, reconcilecontroller.KindOwned+"/"+reconcilecontroller.SecretNamesKey) {
+				delete(f.store, key)
+			}
+		}
+	}
 
-	_, err = reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, root,
-		reconcilecontroller.Options{Phase: reconcilecontroller.PhaseStages, Stage: "build"})
-	require.ErrorIs(t, err, reconcilecontroller.ErrNoSecretNames)
+	require.NoError(t, apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate}))
+	forgetTheNames()
+	require.ErrorIs(t, apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate}),
+		reconcilecontroller.ErrNoSecretNames)
+	require.ErrorIs(t, apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseStages, Stage: "build"}),
+		reconcilecontroller.ErrNoSecretNames)
 	require.Empty(t, f.runInputs)
+}
+
+func TestANewerRunCannotRemoveTheNamesThatAnOlderRevisionNeeds(t *testing.T) {
+	f := enginesWithADeclaredSecret(t)
+	p := pipeline(stage("build", substage("default", []string{"build"})))
+	root := t.TempDir()
+	apply := func(opts reconcilecontroller.Options) {
+		_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), p, root, opts)
+		require.NoError(t, err)
+	}
+
+	apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseSelfReconcile})
+	apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
+
+	f.secretsOfTheEngines, f.secretsOfTheManagers = []string{}, []string{}
+
+	apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseSelfReconcile})
+	apply(reconcilecontroller.Options{Phase: reconcilecontroller.PhaseStages, Stage: "build"})
+
+	require.Len(t, f.runInputs, 1)
+	require.Equal(t, []string{"DEPLOY_PAT", "LOCAL_PAT", "PUBLISH_PAT"}, f.runInputs[0].SecretNames)
+}
+
+func TestAnAnswerWithoutTheListOfSecretNamesIsRefusedWithTheNameOfItsSender(t *testing.T) {
+	apply := func(f *fakeEngines) error {
+		_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(),
+			pipeline(stage("build", substage("default", []string{"build"}))), "/work", plain)
+		require.Empty(t, f.runInputs)
+
+		return err
+	}
+
+	silentEngines := newFakeEngines(t)
+	silentEngines.secretsOfTheEngines = nil
+	require.ErrorContains(t, apply(silentEngines), `engine "here" answers without the list secretNames`)
+
+	silentManagers := newFakeEngines(t)
+	silentManagers.secretsOfTheManagers = nil
+	require.ErrorContains(t, apply(silentManagers), `manager "local" answers without the list secretNames`)
 }

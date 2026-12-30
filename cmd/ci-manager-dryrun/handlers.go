@@ -22,11 +22,6 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// NewHandlers wires the dry run manager into the generated tool surface.
-//
-// A generated wire type is not an internal type. The mapping below is explicit
-// rather than a JSON round trip, so a schema that changes shape is a compile
-// error here instead of a field that silently stops arriving.
 func NewHandlers() Handlers {
 	ctrl := managercontroller.New(managercontroller.NewDryRunRealizer(), fsadapter.New())
 
@@ -78,5 +73,7 @@ func fromReconcileOutput(out citypes.ReconcileOutput) *ReconcileOutput {
 		actions = []string{}
 	}
 
-	return &ReconcileOutput{Owned: owned, Actions: actions, Changed: out.Changed, Published: out.Published}
+	return &ReconcileOutput{
+		Owned: owned, Actions: actions, Changed: out.Changed, Published: out.Published, SecretNames: []string{},
+	}
 }

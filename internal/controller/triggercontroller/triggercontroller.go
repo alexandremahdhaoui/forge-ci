@@ -49,7 +49,7 @@ func (c *Controller) Declare(spec map[string]any) (citypes.DeclareOutput, error)
 	}
 
 	if notify == nil {
-		return citypes.DeclareOutput{Resources: []citypes.Resource{}}, nil
+		return citypes.DeclareOutput{Resources: []citypes.Resource{}, SecretNames: []string{}}, nil
 	}
 
 	watched, err := watchList(spec)

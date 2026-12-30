@@ -99,6 +99,9 @@ func newFakeEngines(t *testing.T) *fakeEngines {
 		runOutputs: map[string]citypes.RunOutput{},
 		gateStatus: citypes.StatusPassed,
 		failOn:     map[call]error{},
+
+		secretsOfTheEngines:  []string{},
+		secretsOfTheManagers: []string{},
 	}
 }
 

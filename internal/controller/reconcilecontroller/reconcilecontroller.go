@@ -266,6 +266,10 @@ func (c *Controller) applyPhases(
 		return report, nil
 	}
 
+	if index.secretNames, err = c.secretNamesOf(ctx, index, phase, revision.ID); err != nil {
+		return Report{}, err
+	}
+
 	if phase == PhaseEvaluate || phase == PhaseAll {
 		if err := c.mint(ctx, index, revision); err != nil {
 			return Report{}, err
@@ -282,10 +286,6 @@ func (c *Controller) applyPhases(
 		}
 
 		return report, nil
-	}
-
-	if index.secretNames, err = c.readSecretNames(ctx, index); err != nil {
-		return Report{}, err
 	}
 
 	if opts.Stage != "" {
@@ -933,6 +933,10 @@ func (c *Controller) reconcileResources(
 			return nil, false, false, fmt.Errorf("asking engine %q what it needs: %w", engine.Alias, err)
 		}
 
+		if declared.SecretNames == nil {
+			return nil, false, false, fmt.Errorf("engine %q %w", engine.Alias, ErrSilentAboutSecrets)
+		}
+
 		byManager[engine.Manager] = append(byManager[engine.Manager], declared.Resources...)
 		names = append(names, declared.SecretNames...)
 	}
@@ -977,6 +981,10 @@ func (c *Controller) reconcileResources(
 			return nil, false, false, fmt.Errorf("manager %q: %w", alias, err)
 		}
 
+		if out.SecretNames == nil {
+			return nil, false, false, fmt.Errorf("manager %q %w", alias, ErrSilentAboutSecrets)
+		}
+
 		actions = append(actions, out.Actions...)
 		names = append(names, out.SecretNames...)
 
@@ -998,7 +1006,7 @@ func (c *Controller) reconcileResources(
 			return nil, false, false, err
 		}
 
-		if err := c.writeSecretNames(ctx, index, names); err != nil {
+		if err := c.writeSecretNames(ctx, index, SecretNamesKey, names); err != nil {
 			return nil, false, false, err
 		}
 	}

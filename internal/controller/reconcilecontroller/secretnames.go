@@ -26,21 +26,53 @@ import (
 
 const SecretNamesKey = "secret-names"
 
-var ErrNoSecretNames = errors.New(
-	"the state holds no names of the declared secrets, so a run could print a secret; run the phase " +
-		PhaseSelfReconcile + " first")
+var (
+	ErrNoSecretNames = errors.New(
+		"the state holds no names of the declared secrets, so a run could print a secret; run the phases " +
+			PhaseSelfReconcile + " and " + PhaseEvaluate + " first")
+	ErrSilentAboutSecrets = errors.New(
+		"answers without the list secretNames, so a run could print its secret; " +
+			"an engine without a secret answers with an empty list")
+)
 
-func (c *Controller) writeSecretNames(ctx context.Context, index engineIndex, names []string) error {
-	slices.Sort(names)
+func (c *Controller) secretNamesOf(
+	ctx context.Context, index engineIndex, phase, revision string,
+) ([]string, error) {
+	keyOfTheRevision := SecretNamesKey + "-" + revision
 
-	return c.putJSON(ctx, index, KindOwned, SecretNamesKey, slices.Compact(names))
+	if phase == PhaseStages {
+		return c.readSecretNames(ctx, index, keyOfTheRevision)
+	}
+
+	names, err := c.readSecretNames(ctx, index, SecretNamesKey)
+	if err != nil || phase == PhaseAll {
+		return names, err
+	}
+
+	return names, c.writeSecretNames(ctx, index, keyOfTheRevision, names)
 }
 
-func (c *Controller) readSecretNames(ctx context.Context, index engineIndex) ([]string, error) {
+func (c *Controller) writeSecretNames(ctx context.Context, index engineIndex, key string, names []string) error {
+	slices.Sort(names)
+	names = slices.Compact(names)
+
+	recorded, err := c.readSecretNames(ctx, index, key)
+	if err != nil && !errors.Is(err, ErrNoSecretNames) {
+		return err
+	}
+
+	if err == nil && slices.Equal(recorded, names) {
+		return nil
+	}
+
+	return c.putJSON(ctx, index, KindOwned, key, names)
+}
+
+func (c *Controller) readSecretNames(ctx context.Context, index engineIndex, key string) ([]string, error) {
 	var out citypes.StateGetOutput
 
 	if err := c.callState(ctx, index, ToolGet, citypes.StateGetInput{
-		Kind: KindOwned, Key: SecretNamesKey, Spec: index.stateSpec,
+		Kind: KindOwned, Key: key, Spec: index.stateSpec,
 	}, &out); err != nil {
 		return nil, err
 	}

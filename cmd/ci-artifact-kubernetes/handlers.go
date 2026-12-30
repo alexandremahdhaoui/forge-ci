@@ -34,7 +34,7 @@ func newHandlers(ctrl *clusterresourcecontroller.Controller) Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: []string{}}, nil
 		},
 		Publish: func(_ context.Context, _ ArtifactInput) (*ArtifactOutput, error) {
 			return nil, ctrl.Publish()

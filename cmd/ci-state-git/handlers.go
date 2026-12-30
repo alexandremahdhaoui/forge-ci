@@ -24,11 +24,6 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// NewHandlers wires the state controller into the generated tool surface.
-//
-// The generated types come from forge-revision-spec, the contract forge-ci and
-// forge-factory both speak. They are the wire, so they are mapped here rather
-// than reaching the controller.
 func NewHandlers() Handlers {
 	ctrl := statecontroller.New(fsadapter.New(), gitadapter.New(execadapter.New()))
 
@@ -39,7 +34,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: []string{}}, nil
 		},
 		Get: func(ctx context.Context, in StateGetInput) (*StateGetOutput, error) {
 			out, err := ctrl.Get(ctx, citypes.StateGetInput{Kind: in.Kind, Key: in.Key, Spec: in.Spec})
@@ -74,10 +69,6 @@ func fromResources(in []citypes.Resource) []Resource {
 	out := make([]Resource, 0, len(in))
 
 	for _, r := range in {
-		// No BootstrapOnly here: this engine's wire types come from
-		// forge-revision-spec, not engines.v1.yaml, and it declares
-		// directories rather than credentials. Widening a second spec for a
-		// field nothing here sets would be cost with no buyer.
 		out = append(out, Resource{Kind: r.Kind, Name: r.Name, Spec: r.Spec})
 	}
 

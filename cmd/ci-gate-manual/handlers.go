@@ -23,15 +23,6 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// NewHandlers wires the manual gate into the generated tool surface.
-//
-// A generated wire type is not an internal type. The mapping is explicit
-// rather than a JSON round trip, so a schema that changes shape is a compile
-// error here instead of a field that silently stops arriving.
-//
-// The forge section of a run is not mapped. forge owns TestReport and Artifact
-// and a gate never reads them, so carrying them through would copy someone
-// else's types for nothing.
 func NewHandlers() Handlers {
 	ctrl := gatecontroller.New(fsadapter.New(), "ci-gate-manual")
 
@@ -42,7 +33,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: []string{}}, nil
 		},
 		Evaluate: func(_ context.Context, in GateInput) (*GateResult, error) {
 			out, err := ctrl.Evaluate(citypes.GateInput{Run: toRun(in.Run), Spec: in.Spec})
@@ -71,8 +62,6 @@ func fromResources(in []citypes.Resource) []Resource {
 	return out
 }
 
-// toRun maps a run off the wire. startedAt is a string there, because that is
-// what a date-time is in JSON, and time.Time here.
 func toRun(in Run) citypes.Run {
 	startedAt, err := time.Parse(time.RFC3339, in.StartedAt)
 	if err != nil {
