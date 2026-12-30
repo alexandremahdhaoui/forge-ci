@@ -152,8 +152,15 @@ func (c *Client) UploadAsset(ctx context.Context, uploadURL, file, name string) 
 
 	target := uploadURL + "?name=" + url.QueryEscape(name)
 
-	if err := c.send(ctx, http.MethodPost, target, "application/octet-stream", data, nil); err != nil {
+	var stored Asset
+
+	if err := c.send(ctx, http.MethodPost, target, "application/octet-stream", data, &stored); err != nil {
 		return fmt.Errorf("attaching %s: %w", file, err)
+	}
+
+	if stored.Name != name {
+		return fmt.Errorf("attaching %s: GitHub changed the name %q to %q, so nobody finds the file under its name. Give the file a name that GitHub keeps, and remove the changed file from the draft",
+			file, name, stored.Name)
 	}
 
 	return nil

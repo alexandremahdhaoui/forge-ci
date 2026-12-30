@@ -91,6 +91,7 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/upload/assets"):
 		f.uploaded = append(f.uploaded, r.URL.Query().Get("name"))
 		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprintf(w, `{"name":%q}`, r.URL.Query().Get("name"))
 	case strings.HasSuffix(r.URL.Path, "/issues") && r.Method == http.MethodGet:
 		_, _ = fmt.Fprint(w, `[]`)
 	case strings.HasSuffix(r.URL.Path, "/issues"):

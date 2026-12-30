@@ -205,6 +205,7 @@ func accept(g *fakeGitHub, w http.ResponseWriter, release *githubadapter.Release
 
 	g.store(release, name, githubadapter.StateUploaded, content)
 	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(release.Assets[len(release.Assets)-1])
 }
 
 func status(code int) answer {

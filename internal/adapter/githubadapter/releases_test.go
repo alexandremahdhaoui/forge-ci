@@ -48,6 +48,7 @@ func TestItUploadsToTheHostTheReleaseNamesAndNeverToTheAPIBase(t *testing.T) {
 		gotBody, _ = io.ReadAll(r.Body)
 
 		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"a-tool_linux_amd64"}`))
 	}))
 	defer uploads.Close()
 
@@ -80,6 +81,23 @@ func TestItUploadsToTheHostTheReleaseNamesAndNeverToTheAPIBase(t *testing.T) {
 		"the RFC 6570 template is trimmed at the brace and the name is the file's own, or GitHub attaches an asset nobody can find by name")
 	assert.Equal(t, "application/octet-stream", gotType)
 	assert.Equal(t, "payload", string(gotBody))
+}
+
+func TestAFileWhoseNameGitHubChangesIsRefusedWithBothNames(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"name":"my.tool"}`))
+	}))
+	defer srv.Close()
+
+	file := filepath.Join(t.TempDir(), "tool")
+	require.NoError(t, os.WriteFile(file, []byte("payload"), 0o600))
+
+	err := githubadapter.New(srv.Client(), srv.URL, "pat").UploadAsset(t.Context(), srv.URL, file, "my tool")
+	require.ErrorContains(t, err, `GitHub changed the name "my tool" to "my.tool"`)
+	require.False(t, githubadapter.MayPass(err))
 }
 
 func TestUploadRefusesAReleaseThatAnsweredNoURL(t *testing.T) {

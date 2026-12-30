@@ -129,7 +129,7 @@ func newReleaseFake(t *testing.T) *releaseFake {
 		require.NoError(t, err)
 		f.assets[r.URL.Query().Get("name")] = data
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{"name": r.URL.Query().Get("name")})
 	})
 
 	f.server = httptest.NewServer(mux)
