@@ -168,6 +168,10 @@ func publish(
 			return nil, nil, err
 		}
 
+		if isToolchain(home) && len(uploads) == 0 {
+			return nil, nil, fmt.Errorf("%s would list no program, because no substage gave a program to this engine", engineregistry.IndexFile)
+		}
+
 		assets, digests, err := measure(root, uploads)
 
 		return assets, func(createdAt string) ([]byte, error) {

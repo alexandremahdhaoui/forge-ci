@@ -17,6 +17,7 @@ package reconcilecontroller_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -208,6 +209,37 @@ func TestAStageThatPublishesNeverCopiesAFileOfAnotherJobIntoItsWorkspace(t *test
 	require.NoError(t, ci.run(release, "release"))
 	require.NotEmpty(t, ci.engines.restored)
 	require.False(t, ci.engines.copied)
+}
+
+func TestARefusedReleaseNamesTheFilesThatEachSubstageBelowNeedsBuilt(t *testing.T) {
+	scan := substage("scan", []string{"build"})
+	scan.Needs = []string{"default"}
+
+	for name, wanted := range map[string]struct {
+		needs   []string
+		message string
+	}{
+		"a substage without a file": {
+			needs:   []string{"scan"},
+			message: `stage "build" substage "registry": no program. Files of the substages below needs: scan built none`,
+		},
+		"a substage with a file and one without": {
+			needs:   []string{"default", "scan"},
+			message: `stage "build" substage "registry": no program. Files of the substages below needs: default built tool, scan built none`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			registry := config.Substage{Name: "registry", Engine: "gh", Uses: []string{}, Needs: wanted.needs}
+			p := pipeline(stage("build", substage("default", []string{"build"}), scan, registry), releaseStage())
+			p.Engines[0].Spec = map[string]any{"workflows": []any{map[string]any{"signature": map[string]any{"stage": "build"}}}}
+
+			ci := evaluated(t, p)
+			ci.engines.runOutputs["build/default"] = builtTool()
+			ci.engines.failOn[call{uriRelease, "publish"}] = errors.New("no program")
+
+			require.EqualError(t, ci.run(t.TempDir(), "build"), wanted.message)
+		})
+	}
 }
 
 func TestTheStageThatTheWorkflowSignsWritesTheRegistryOfItsOwnFilesAndPublishesNothing(t *testing.T) {

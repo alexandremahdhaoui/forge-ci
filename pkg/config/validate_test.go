@@ -289,6 +289,28 @@ func TestParseRefusesAKeyWithACapitalLetterAndASecondDocument(t *testing.T) {
 	require.ErrorContains(t, err, "the file holds 2 documents, keep only one")
 }
 
+func TestAnArtifactEngineOfASignedStageNeedsASubstageThatCanBuildFiles(t *testing.T) {
+	for name, needs := range map[string][]string{
+		"no needs":                   nil,
+		"only other release engines": {"index"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := base()
+			p.Engines[0].Spec = map[string]any{"workflows": []any{map[string]any{"signature": map[string]any{"stage": "build"}}}}
+			p.Engines = append(p.Engines, config.Engine{Alias: "gh", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local"})
+			p.Stages[0].Substages = append(p.Stages[0].Substages,
+				config.Substage{Name: "index", Engine: "gh", Uses: []string{}, Needs: []string{"default"}},
+				config.Substage{Name: "registry", Engine: "gh", Uses: []string{}, Needs: needs},
+			)
+
+			requireInvalid(t, p, "stages[0] (build): substages[2] (registry): needs names no substage with targets, and only targets build the files to sign")
+
+			p.Stages[0].Substages[2].Needs = append(needs, "default")
+			require.NoError(t, p.Validate())
+		})
+	}
+}
+
 func TestAnArtifactEngineListsTheSubstagesItPublishes(t *testing.T) {
 	p := base()
 	p.Engines = append(p.Engines, config.Engine{Alias: "gh", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local"})

@@ -262,6 +262,16 @@ func TestAReleaseThatNoForgeCouldReadWritesNothing(t *testing.T) {
 			},
 			want: "listing the engines of m",
 		},
+		"no substage built a program": {
+			change: func(_ *testing.T, release *toolchainRelease) { release.in.Artifacts = nil },
+			want:   "index.json would list no program",
+		},
+		"the substages built only an image": {
+			change: func(_ *testing.T, release *toolchainRelease) {
+				release.in.Artifacts = []forge.Artifact{{Name: "toolchain", Type: forge.TypeContainer, Location: "file:///toolchain.oci"}}
+			},
+			want: "index.json would list no program",
+		},
 		"a program comes from another repository than its engine": {
 			change: func(t *testing.T, release *toolchainRelease) {
 				program := filepath.Join("other", "without-program_linux_amd64")

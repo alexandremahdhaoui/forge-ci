@@ -188,12 +188,7 @@ func (c *Controller) applyOneSubstage(
 			}
 		}
 
-		carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
-		if err != nil {
-			return StageReport{}, err
-		}
-
-		run, reused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)
+		run, reused, out, err := c.applyAfter(ctx, p, index, stage, sub, revision, decision, root, carried, siblings)
 		if err != nil {
 			return StageReport{}, err
 		}

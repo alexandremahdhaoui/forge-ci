@@ -647,14 +647,7 @@ func (c *Controller) applyStage(
 			go func() {
 				defer wg.Done()
 
-				carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
-				if err != nil {
-					failures[i] = err
-
-					return
-				}
-
-				run, wasReused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)
+				run, wasReused, out, err := c.applyAfter(ctx, p, index, stage, sub, revision, decision, root, carried, siblings)
 				report.Runs[i] = run
 				reused[i] = wasReused
 				published[i] = out

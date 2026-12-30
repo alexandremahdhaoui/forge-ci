@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -259,6 +260,51 @@ func isArtifactEngine(index engineIndex, alias string) bool {
 	_, err := index.require(alias, config.PortArtifact)
 
 	return err == nil
+}
+
+func (c *Controller) applyAfter(
+	ctx context.Context,
+	p config.Pipeline,
+	index engineIndex,
+	stage config.Stage,
+	sub config.Substage,
+	revision citypes.Revision,
+	decision releaseDecision,
+	root string,
+	carried []forge.Artifact,
+	siblings []citypes.Run,
+) (citypes.Run, bool, citypes.ArtifactOutput, error) {
+	carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
+	if err != nil {
+		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
+	}
+
+	run, reused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)
+	if err != nil && isArtifactEngine(index, sub.Engine) && p.Signs(stage.Name) {
+		err = fmt.Errorf("%w. Files of the substages below needs: %s", err, filesOf(siblings))
+	}
+
+	return run, reused, out, err
+}
+
+func filesOf(siblings []citypes.Run) string {
+	built := make([]string, 0, len(siblings))
+
+	for _, sibling := range siblings {
+		names := []string{"none"}
+
+		if sibling.Forge != nil && len(sibling.Forge.Artifacts) > 0 {
+			names = nil
+
+			for _, artifact := range sibling.Forge.Artifacts {
+				names = append(names, artifact.Name)
+			}
+		}
+
+		built = append(built, sibling.Substage+" built "+strings.Join(slices.Compact(names), " "))
+	}
+
+	return strings.Join(built, ", ")
 }
 
 func (c *Controller) withSiblings(

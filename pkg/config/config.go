@@ -17,6 +17,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -458,6 +459,12 @@ func (p Pipeline) Validate() error {
 
 			if i > 0 && sub.Uses == nil && engines[sub.Engine] == PortArtifact {
 				add("%s: missing key uses, list the substages that build the files to publish", subWhere)
+			}
+
+			if engines[sub.Engine] == PortArtifact && p.Signs(s.Name) && !slices.ContainsFunc(s.Substages, func(other Substage) bool {
+				return len(other.Targets) > 0 && slices.Contains(sub.Needs, other.Name)
+			}) {
+				add("%s: needs names no substage with targets, and only targets build the files to sign", subWhere)
 			}
 
 			for _, u := range sub.Uses {
