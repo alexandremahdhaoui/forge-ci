@@ -18,11 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strings"
 )
+
+var errBrokenAnswer = errors.New("the connection broke inside of the answer")
 
 type StatusError struct {
 	Status int
@@ -43,7 +44,7 @@ func MayPass(err error) bool {
 
 	var broken net.Error
 
-	return errors.As(err, &broken) || errors.Is(err, io.ErrUnexpectedEOF)
+	return errors.As(err, &broken) || errors.Is(err, errBrokenAnswer)
 }
 
 func IsNameTaken(err error) bool {

@@ -318,7 +318,12 @@ func (c *Client) send(
 		return nil
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errBrokenAnswer, err)
+	}
+
+	if err := json.Unmarshal(answer, out); err != nil {
 		return fmt.Errorf("decoding the answer: %w", err)
 	}
 

@@ -100,6 +100,51 @@ func TestAFileWhoseNameGitHubChangesIsRefusedWithBothNames(t *testing.T) {
 	require.False(t, githubadapter.MayPass(err))
 }
 
+func TestOnlyAnAnswerThatBreaksOnTheWayGetsANewTry(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		answer  string
+		breaks  bool
+		mayPass bool
+	}{
+		"the connection breaks before the answer": {breaks: true, mayPass: true},
+		"the connection breaks inside the answer": {answer: `{"name":`, breaks: true, mayPass: true},
+		"a complete answer is no JSON":            {answer: `{"name":`},
+		"a complete answer is empty":              {},
+	} {
+		for _, http2 := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, HTTP 2 is %t", name, http2), func(t *testing.T) {
+				t.Parallel()
+
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					assert.Equal(t, http2, r.ProtoMajor == 2)
+
+					_, _ = io.Copy(io.Discard, r.Body)
+
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(test.answer))
+
+					if test.breaks {
+						_ = http.NewResponseController(w).Flush()
+						panic(http.ErrAbortHandler)
+					}
+				}))
+				srv.EnableHTTP2 = http2
+				srv.StartTLS()
+				t.Cleanup(srv.Close)
+
+				file := filepath.Join(t.TempDir(), "tool")
+				require.NoError(t, os.WriteFile(file, []byte("payload"), 0o600))
+
+				err := githubadapter.New(srv.Client(), srv.URL, "pat").UploadAsset(t.Context(), srv.URL, file, "tool")
+				require.Error(t, err)
+				require.Equal(t, test.mayPass, githubadapter.MayPass(err), "%v", err)
+			})
+		}
+	}
+}
+
 func TestUploadRefusesAReleaseThatAnsweredNoURL(t *testing.T) {
 	t.Parallel()
 
@@ -217,7 +262,6 @@ func TestOnlyABrokenServerAndABrokenConnectionMayPass(t *testing.T) {
 		&githubadapter.StatusError{Status: 599},
 		fmt.Errorf("attaching: %w", &url.Error{Op: "Post", Err: io.EOF}),
 		&net.OpError{Op: "read", Err: syscall.ECONNRESET},
-		fmt.Errorf("decoding the answer: %w", io.ErrUnexpectedEOF),
 	} {
 		assert.True(t, githubadapter.MayPass(passing), "%v", passing)
 	}
