@@ -75,6 +75,8 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/releases") && r.Method == http.MethodGet:
+		_, _ = fmt.Fprint(w, `[]`)
 	case strings.HasSuffix(r.URL.Path, "/releases"):
 		var in struct {
 			TagName string `json:"tag_name"`

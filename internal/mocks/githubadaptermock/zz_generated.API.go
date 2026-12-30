@@ -48,6 +48,80 @@ func (_m *MockAPI) EXPECT() *MockAPI_Expecter {
 	return &MockAPI_Expecter{mock: &_m.Mock}
 }
 
+// Assets provides a mock function for the type MockAPI
+func (_mock *MockAPI) Assets(ctx context.Context, repo string, release int64) ([]githubadapter.Asset, error) {
+	ret := _mock.Called(ctx, repo, release)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Assets")
+	}
+
+	var r0 []githubadapter.Asset
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64) ([]githubadapter.Asset, error)); ok {
+		return returnFunc(ctx, repo, release)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64) []githubadapter.Asset); ok {
+		r0 = returnFunc(ctx, repo, release)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]githubadapter.Asset)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64) error); ok {
+		r1 = returnFunc(ctx, repo, release)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAPI_Assets_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Assets'
+type MockAPI_Assets_Call struct {
+	*mock.Call
+}
+
+// Assets is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - release int64
+func (_e *MockAPI_Expecter) Assets(ctx any, repo any, release any) *MockAPI_Assets_Call {
+	return &MockAPI_Assets_Call{Call: _e.mock.On("Assets", ctx, repo, release)}
+}
+
+func (_c *MockAPI_Assets_Call) Run(run func(ctx context.Context, repo string, release int64)) *MockAPI_Assets_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPI_Assets_Call) Return(assets []githubadapter.Asset, err error) *MockAPI_Assets_Call {
+	_c.Call.Return(assets, err)
+	return _c
+}
+
+func (_c *MockAPI_Assets_Call) RunAndReturn(run func(ctx context.Context, repo string, release int64) ([]githubadapter.Asset, error)) *MockAPI_Assets_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateDraftRelease provides a mock function for the type MockAPI
 func (_mock *MockAPI) CreateDraftRelease(ctx context.Context, repo string, tag string) (githubadapter.Release, error) {
 	ret := _mock.Called(ctx, repo, tag)
@@ -116,6 +190,69 @@ func (_c *MockAPI_CreateDraftRelease_Call) Return(release githubadapter.Release,
 }
 
 func (_c *MockAPI_CreateDraftRelease_Call) RunAndReturn(run func(ctx context.Context, repo string, tag string) (githubadapter.Release, error)) *MockAPI_CreateDraftRelease_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteAsset provides a mock function for the type MockAPI
+func (_mock *MockAPI) DeleteAsset(ctx context.Context, repo string, id int64) error {
+	ret := _mock.Called(ctx, repo, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteAsset")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64) error); ok {
+		r0 = returnFunc(ctx, repo, id)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAPI_DeleteAsset_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteAsset'
+type MockAPI_DeleteAsset_Call struct {
+	*mock.Call
+}
+
+// DeleteAsset is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - id int64
+func (_e *MockAPI_Expecter) DeleteAsset(ctx any, repo any, id any) *MockAPI_DeleteAsset_Call {
+	return &MockAPI_DeleteAsset_Call{Call: _e.mock.On("DeleteAsset", ctx, repo, id)}
+}
+
+func (_c *MockAPI_DeleteAsset_Call) Run(run func(ctx context.Context, repo string, id int64)) *MockAPI_DeleteAsset_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAPI_DeleteAsset_Call) Return(err error) *MockAPI_DeleteAsset_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAPI_DeleteAsset_Call) RunAndReturn(run func(ctx context.Context, repo string, id int64) error) *MockAPI_DeleteAsset_Call {
 	_c.Call.Return(run)
 	return _c
 }

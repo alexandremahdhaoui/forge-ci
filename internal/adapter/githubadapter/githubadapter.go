@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package githubadapter speaks the GitHub REST API for the github manager
-// and the github compute engine. It is the only thing here that reaches
-// api.github.com, and it holds no decision about what to provision or run.
-//
-// The base URL is always injectable so every test stays hermetic; the
-// token is a bearer PAT handed in by the caller, never read from the
-// environment here.
 package githubadapter
 
 import (
@@ -39,48 +32,26 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// API is what the realizer and the compute controller need from GitHub.
 type API interface {
-	// PublicKey answers the repo's Actions public key: its id and the
-	// base64 key material a secret is sealed against.
 	PublicKey(ctx context.Context, repo string) (keyID, keyB64 string, err error)
-	// SecretExists answers whether the repo carries the secret. GitHub
-	// returns the secret's metadata and never its value, so existence is
-	// the only actual state a caller can read back. Absent is not an error.
 	SecretExists(ctx context.Context, repo, name string) (bool, error)
-	// PutSecret writes one sealed Actions secret. The API is write-only:
-	// a PUT is convergence, and GitHub never returns the value.
 	PutSecret(ctx context.Context, repo, name, keyID, sealedB64 string) error
-	// WorkflowState answers the workflow's state, which is "active" once it
-	// is enabled. ErrNotFound means the remote has never seen the file.
 	WorkflowState(ctx context.Context, repo, workflowFile string) (string, error)
-	// EnableWorkflow enables a workflow by file name.
 	EnableWorkflow(ctx context.Context, repo, workflowFile string) error
-	// Dispatch fires a workflow_dispatch. GitHub answers 204 with no run
-	// id; correlation happens through ListRuns.
 	Dispatch(ctx context.Context, repo, workflowFile, ref string, inputs map[string]string) error
-	// ListRuns answers the workflow's dispatch runs created at or after
-	// the given time, newest first.
 	ListRuns(ctx context.Context, repo, workflowFile string, createdAfter time.Time) ([]RunInfo, error)
-	// Run answers one run by id.
 	Run(ctx context.Context, repo string, id int64) (RunInfo, error)
 	IsPrivate(ctx context.Context, repo string) (bool, error)
 	Releases(ctx context.Context, repo string) ([]Release, error)
+	Assets(ctx context.Context, repo string, release int64) ([]Asset, error)
+	DeleteAsset(ctx context.Context, repo string, id int64) error
 	FilesNamed(ctx context.Context, repo, commit, name string) (map[string][]byte, error)
-	// ReleaseByTag answers the release published under a tag, and whether
-	// the repo carries one. Absent is not an error.
 	ReleaseByTag(ctx context.Context, repo, tag string) (Release, bool, error)
-	// CreateDraftRelease creates a release nobody can see yet, so assets can
-	// be attached before anything is visible or tagged.
 	CreateDraftRelease(ctx context.Context, repo, tag string) (Release, error)
-	// PublishRelease makes a draft visible. The last write of a release.
 	PublishRelease(ctx context.Context, repo string, id int64) (Release, error)
-	// UploadAsset attaches one file through the URL the release answered,
-	// which is on a different host from the API base.
 	UploadAsset(ctx context.Context, uploadURL, file, name string) error
 }
 
-// RunInfo is the slice of a workflow run the compute engine acts on.
 type RunInfo struct {
 	ID           int64
 	DisplayTitle string
@@ -89,23 +60,12 @@ type RunInfo struct {
 	HTMLURL      string
 }
 
-// ErrNotFound marks a 404: the thing is not on the remote (yet).
 var ErrNotFound = errors.New("not found on the remote")
 
-// ErrInactive marks the other answer GitHub gives for a workflow file that
-// is not on the default branch yet: 403 with "not active" in the body. It is
-// the same condition as ErrNotFound and a different status, and the status
-// alone cannot tell it apart from a real permission denial - a denied token
-// is 403 too. So the body is the only discriminator there is.
 var ErrInactive = errors.New("on the remote but not active yet")
 
-// inactiveMarker is what GitHub says: "Unable to enable a workflow that is
-// not active." Matching a message is brittle and it is the only signal the
-// API gives, so a change in wording turns a tolerated state back into a hard
-// failure rather than into a silent pass.
 const inactiveMarker = "not active"
 
-// Client is the HTTP implementation.
 type Client struct {
 	client *http.Client
 	base   string
@@ -114,8 +74,6 @@ type Client struct {
 
 var _ API = (*Client)(nil)
 
-// New builds a client. A nil http.Client means http.DefaultClient; an
-// empty base means the public API.
 func New(client *http.Client, base string, token citypes.Secret) *Client {
 	if client == nil {
 		client = http.DefaultClient
@@ -128,8 +86,6 @@ func New(client *http.Client, base string, token citypes.Secret) *Client {
 	return &Client{client: client, base: base, token: token}
 }
 
-// Seal encrypts a secret value against a repo's Actions public key with
-// an anonymous NaCl sealed box, the shape the secrets API demands.
 func Seal(publicKeyB64 string, value citypes.Secret) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(publicKeyB64)
 	if err != nil {
@@ -206,7 +162,6 @@ func (c *Client) PutSecret(ctx context.Context, repo, name, keyID, sealedB64 str
 	return nil
 }
 
-// StateActive is the state GitHub reports for a workflow that is enabled.
 const StateActive = "active"
 
 func (c *Client) WorkflowState(ctx context.Context, repo, workflowFile string) (string, error) {
@@ -299,8 +254,6 @@ func (w wireRun) info() RunInfo {
 	return RunInfo(w)
 }
 
-// do sends one JSON request to a path on the API base and decodes the
-// answer.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var (
 		body        []byte
@@ -319,15 +272,6 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	return c.send(ctx, method, c.base+path, contentType, body, out)
 }
 
-// send is do against a full URL rather than a path on the API base, because
-// GitHub hands out absolute URLs of its own: a release's upload_url is on
-// uploads.github.com, a different host from api.github.com. Joining one of
-// those onto the base makes a URL that 404s, which reads like a missing
-// release rather than like a bug in the caller.
-//
-// A 404 is ErrNotFound so a caller can treat "not there yet" apart from
-// "broken"; any other non-2xx carries a body excerpt, which is where GitHub
-// says why.
 func (c *Client) send(
 	ctx context.Context, method, target, contentType string, body []byte, out any,
 ) error {
@@ -367,7 +311,7 @@ func (c *Client) send(
 			return fmt.Errorf("%w: %s", ErrInactive, excerpt)
 		}
 
-		return fmt.Errorf("status %d: %s", resp.StatusCode, excerpt)
+		return &StatusError{Status: resp.StatusCode, Answer: string(excerpt)}
 	}
 
 	if out == nil {

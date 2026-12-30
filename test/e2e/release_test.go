@@ -75,6 +75,19 @@ func newReleaseFake(t *testing.T) *releaseFake {
 			"upload_url": f.server.URL + "/uploads{?name,label}",
 		})
 	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/releases", func(w http.ResponseWriter, r *http.Request) {
+		drafts := []map[string]any{}
+
+		for id, draft := range f.drafts {
+			if draft.repo == r.PathValue("owner")+"/"+r.PathValue("repo") {
+				drafts = append(drafts, map[string]any{
+					"id": id, "draft": true, "tag_name": draft.tag, "upload_url": f.server.URL + "/uploads{?name,label}",
+				})
+			}
+		}
+
+		_ = json.NewEncoder(w).Encode(drafts)
+	})
 	mux.HandleFunc("PATCH /repos/{owner}/{repo}/releases/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var id int64
 

@@ -19,29 +19,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/draftcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
 
-// NewHandlers wires the release into the generated tool surface.
-//
-// A generated wire type is not an internal type, so the mapping happens here.
-// It is explicit field by field, except for the artifacts: forge owns that
-// record, its schema lives in forge, and a copy here would drift from what
-// forge emits. Those travel as the JSON they already are.
 func NewHandlers() Handlers {
 	ctrl := artifactcontroller.New()
 
@@ -83,9 +80,6 @@ func NewHandlers() Handlers {
 	}
 }
 
-// toArtifacts reads forge's own records off the wire. Unmarshalling is the
-// mapping here on purpose: the shape is whatever forge emits, and describing
-// it again is what we are avoiding.
 func toArtifacts(in []ForgeArtifact) ([]forge.Artifact, error) {
 	out := make([]forge.Artifact, 0, len(in))
 
@@ -119,14 +113,6 @@ func fromResources(in []citypes.Resource) []Resource {
 	return out
 }
 
-// apiFor builds the GitHub client from the spec: the token the spec names
-// (default GITHUB_TOKEN) against spec.apiBaseURL (default the public API).
-//
-// There is no gh path. gh reads whatever GH_TOKEN or GITHUB_TOKEN the host
-// happens to carry, so it cannot be pointed at the credential the pipeline
-// declares, and it is not in every image a job runs in. Both are the same
-// defect: a dependency on the ambient environment that is invisible until
-// the environment changes.
 func apiFor(spec map[string]any) githubadapter.API {
 	tokenEnv, _ := spec["tokenEnv"].(string)
 	if tokenEnv == "" {
@@ -138,8 +124,6 @@ func apiFor(spec map[string]any) githubadapter.API {
 	return githubadapter.New(nil, base, citypes.SecretFromEnv(tokenEnv))
 }
 
-// publish carries out what the controller decided. The decision is not made
-// here, so what gets released is testable without a network.
 func publish(
 	ctx context.Context,
 	ctrl *artifactcontroller.Controller,
@@ -157,13 +141,6 @@ func publish(
 		root = "."
 	}
 
-	// The release is created in a repo, and the workspace root is not one. It
-	// belongs in the repo that holds the workspace files, because that is what
-	// a release of the whole workspace is a release of.
-	//
-	// The pipeline names it. Reading it off a checkout's origin remote is one
-	// more thing that works until the checkout is not the one anybody meant,
-	// and every other engine here is told what it acts on.
 	home, _ := in.Spec["repo"].(string)
 	if home == "" {
 		return citypes.ArtifactOutput{Reason: "spec.repo names no repo to create the release in"},
@@ -181,7 +158,7 @@ func publish(
 		}
 	}
 
-	assemble := func() ([]staged, func(createdAt string) ([]byte, error), error) {
+	assemble := func() ([]draftcontroller.File, func(createdAt string) ([]byte, error), error) {
 		uploads, err := expandAssets(root, plan.Uploads, in.Spec)
 		if err != nil {
 			return nil, nil, err
@@ -204,16 +181,6 @@ func publish(
 		return engines.waitForSignature(out, build)
 	}
 
-	// PREFLIGHT. Everything below reads and nothing writes, so a release
-	// that cannot complete fails before it has touched a remote. golden run
-	// 19 tagged six members and then met a missing asset; the six tags
-	// stayed, and the next real release would have refused on every one of
-	// them.
-
-	// The remote is the authority on which members are already tagged, not
-	// the local tag list: a CI checkout is a fresh clone that carries no
-	// tags. A remote that cannot be read is an error, never "absent" -
-	// falling through would re-create a published tag.
 	pending := []artifactcontroller.Tag{}
 
 	for _, tag := range plan.Tags {
@@ -231,15 +198,10 @@ func publish(
 			}
 
 			if found {
-				// Same commit: this member is already released at this
-				// version and a re-run stacks nothing on it. Converged.
 				if at == tag.SHA {
 					continue
 				}
 
-				// Different commit: the version is being re-pointed, which
-				// changes what a consumer already pinned. Refuse it and
-				// name both commits rather than moving the tag.
 				return out, fmt.Errorf(
 					"releasing %s: %s already points at %s, not %s, and a tag is never moved",
 					tag.Repo, plan.TagName, at, tag.SHA)
@@ -254,9 +216,6 @@ func publish(
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
-	// A revision already fully published converges rather than re-releasing:
-	// every member's tag is on its remote and the release exists, so there
-	// is no work left and no build output to demand.
 	if len(plan.Tags) > 0 && len(pending) == 0 && found {
 		out.URL = existing.HTMLURL
 		out.Reason = plan.Version + " is already released; converged"
@@ -264,9 +223,6 @@ func publish(
 		return out, nil
 	}
 
-	// Every asset is read and digested here, before the first write. A
-	// missing file fails the release with nothing tagged and nothing
-	// created.
 	assets, build, err := assemble()
 	if err != nil {
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
@@ -307,45 +263,25 @@ func publish(
 	}
 
 	assets = append(assets, kept...)
-
-	// WRITES, in the order a crash cannot leave a consumer-visible half:
-	// a draft release with every asset attached, invisible until published;
-	// then the tags; then the publish. A crash after the draft leaves a
-	// draft, which nobody can consume. A crash after the tags leaves tags
-	// whose release the next run finishes, because it finds them converged
-	// and the draft absent from the visible releases.
 	release := existing
 
 	if !found {
-		// One aggregated release per version: every binary the runs built
-		// plus the index that pins their digests, under the same tag the
-		// members carry - the workspace is one thing, built together and
-		// released together, under one number.
-		release, err = api.CreateDraftRelease(ctx, home, plan.TagName)
+		drafts := draftcontroller.New(api, time.Sleep, log.Printf)
+
+		draft, err := drafts.Open(ctx, home, plan.TagName, assets)
 		if err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 
-		// The upload URL comes from the release itself and is on a
-		// different host from the API base, which is why the client sends
-		// to a full URL rather than joining a path onto the base.
-		for _, asset := range assets {
-			if err := api.UploadAsset(ctx, release.UploadURL, asset.Path, asset.Name); err != nil {
-				return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
-			}
+		release, err = drafts.Fill(ctx, home, draft, assets)
+		if err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 		}
 	}
 
-	// Every member carries the SAME tag, and this engine computes no part of
-	// it. The version arrives decided; deriving one here per member is what
-	// put every repo on a version line of its own, so the arithmetic lives
-	// in the core and nowhere else.
 	for _, tag := range pending {
 		dir := root + "/" + tag.Repo
 
-		// Tag re-decides on the union of local and remote: a leftover local
-		// tag at the same commit is an interrupted run, and the push is what
-		// finishes it; one at a different commit is refused there.
 		if err := git.Tag(ctx, dir, plan.TagName, tag.SHA); err != nil {
 			return out, fmt.Errorf("releasing %s: %w", plan.TagName, err)
 		}
@@ -368,10 +304,6 @@ func publish(
 	return out, nil
 }
 
-// expandAssets widens the uploads with spec.assets: root-relative globs the
-// instance names, the door for cross-built binaries no artifact record
-// carries. A glob that matches nothing is an error - a distribution that
-// silently shrinks is worse than one that fails.
 func expandAssets(root string, uploads []artifactcontroller.Upload, spec map[string]any) ([]artifactcontroller.Upload, error) {
 	raw, _ := spec["assets"].([]any)
 
@@ -409,8 +341,6 @@ func expandAssets(root string, uploads []artifactcontroller.Upload, spec map[str
 
 			seen[rel] = true
 
-			// A glob names a file and nothing about it: a plain asset,
-			// uploaded under its own file name and absent from the index.
 			out = append(out, artifactcontroller.Upload{Path: rel, Asset: filepath.Base(rel)})
 		}
 	}
@@ -420,9 +350,6 @@ func expandAssets(root string, uploads []artifactcontroller.Upload, spec map[str
 	return out, nil
 }
 
-// resolveUpload places one upload against the root. An artifact record may
-// already carry an absolute path, in which case the root says nothing about
-// it.
 func resolveUpload(root, upload string) string {
 	if filepath.IsAbs(upload) {
 		return upload
@@ -431,15 +358,8 @@ func resolveUpload(root, upload string) string {
 	return filepath.Join(root, upload)
 }
 
-// staged is one file to attach: where it is on disk and the name it is
-// attached under.
-type staged struct {
-	Path string
-	Name string
-}
-
-func measure(root string, uploads []artifactcontroller.Upload) ([]staged, []artifactcontroller.UploadDigest, error) {
-	assets := make([]staged, 0, len(uploads)+2)
+func measure(root string, uploads []artifactcontroller.Upload) ([]draftcontroller.File, []artifactcontroller.UploadDigest, error) {
+	assets := make([]draftcontroller.File, 0, len(uploads)+2)
 	digests := make([]artifactcontroller.UploadDigest, 0, len(uploads))
 
 	for _, upload := range uploads {
@@ -454,20 +374,20 @@ func measure(root string, uploads []artifactcontroller.Upload) ([]staged, []arti
 		}
 
 		upload.Path = path
-		assets = append(assets, staged{Path: path, Name: upload.Asset})
+		assets = append(assets, draftcontroller.File{Path: path, Name: upload.Asset, Digest: digest, Size: size})
 		digests = append(digests, artifactcontroller.UploadDigest{Upload: upload, Digest: digest, Size: size})
 	}
 
 	return assets, digests, nil
 }
 
-func stage(files map[string][]byte) ([]staged, error) {
+func stage(files map[string][]byte) ([]draftcontroller.File, error) {
 	staging, err := os.MkdirTemp("", "ci-artifact-release-*")
 	if err != nil {
 		return nil, fmt.Errorf("staging the index: %w", err)
 	}
 
-	var assets []staged
+	var assets []draftcontroller.File
 
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		path := filepath.Join(staging, name)
@@ -475,7 +395,12 @@ func stage(files map[string][]byte) ([]staged, error) {
 			return nil, fmt.Errorf("staging %s: %w", name, err)
 		}
 
-		assets = append(assets, staged{Path: path, Name: name})
+		digest, size, err := fsadapter.Digest(path)
+		if err != nil {
+			return nil, err
+		}
+
+		assets = append(assets, draftcontroller.File{Path: path, Name: name, Digest: digest, Size: size})
 	}
 
 	return assets, nil

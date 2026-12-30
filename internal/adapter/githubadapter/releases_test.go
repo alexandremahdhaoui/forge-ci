@@ -19,10 +19,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
@@ -126,7 +129,7 @@ func TestTheReleasesNameTheirTagsAndTheirFiles(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/repos/o/r/releases?per_page=100", r.URL.String())
+		assert.Equal(t, "/repos/o/r/releases?per_page=100&page=1", r.URL.String())
 		_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","draft":true},{"tag_name":"v0.1.0","assets":[{"name":"index.json"},{"name":"index.json.sig"}]}]`))
 	}))
 	defer srv.Close()
@@ -137,6 +140,81 @@ func TestTheReleasesNameTheirTagsAndTheirFiles(t *testing.T) {
 		{TagName: "v0.2.0", Draft: true},
 		{TagName: "v0.1.0", Assets: []githubadapter.Asset{{Name: "index.json"}, {Name: "index.json.sig"}}},
 	}, releases)
+}
+
+func TestTheFilesOfAReleaseComeFromEveryPageWithStateSizeAndDigest(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/repos/o/r/releases/7/assets", r.URL.Path)
+
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_ = json.NewEncoder(w).Encode(make([]githubadapter.Asset, 100))
+		case "2":
+			_, _ = w.Write([]byte(`[{"id":5,"name":"half","state":"starter","size":0,"digest":null},{"id":6,"name":"whole","state":"uploaded","size":3,"digest":"sha256:ab"}]`))
+		default:
+			t.Errorf("no further page is expected: %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+
+	assets, err := githubadapter.New(srv.Client(), srv.URL, "pat").Assets(t.Context(), "o/r", 7)
+	require.NoError(t, err)
+	require.Len(t, assets, 102)
+	assert.Equal(t, []githubadapter.Asset{
+		{ID: 5, Name: "half", State: "starter"},
+		{ID: 6, Name: "whole", State: githubadapter.StateUploaded, Size: 3, Digest: "sha256:ab"},
+	}, assets[100:])
+}
+
+func TestDeletingAFileThatIsGoneAlreadyIsNoError(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodDelete, r.Method)
+
+		switch r.URL.Path {
+		case "/repos/o/r/releases/assets/1":
+			w.WriteHeader(http.StatusNoContent)
+		case "/repos/o/r/releases/assets/2":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+
+	client := githubadapter.New(srv.Client(), srv.URL, "pat")
+	require.NoError(t, client.DeleteAsset(t.Context(), "o/r", 1))
+	require.NoError(t, client.DeleteAsset(t.Context(), "o/r", 2))
+	require.ErrorContains(t, client.DeleteAsset(t.Context(), "o/r", 3), "deleting the file 3 of a draft in \"o/r\": status 403")
+}
+
+func TestOnlyABrokenServerAndABrokenConnectionMayPass(t *testing.T) {
+	t.Parallel()
+
+	for _, passing := range []error{
+		&githubadapter.StatusError{Status: 500},
+		&githubadapter.StatusError{Status: 599},
+		fmt.Errorf("attaching: %w", &url.Error{Op: "Post", Err: io.EOF}),
+		&net.OpError{Op: "read", Err: syscall.ECONNRESET},
+		fmt.Errorf("decoding the answer: %w", io.ErrUnexpectedEOF),
+	} {
+		assert.True(t, githubadapter.MayPass(passing), "%v", passing)
+	}
+
+	for _, lasting := range []error{
+		nil,
+		os.ErrNotExist,
+		githubadapter.ErrNotFound,
+		&githubadapter.StatusError{Status: 499},
+		&githubadapter.StatusError{Status: 600},
+		&url.Error{Op: "Post", Err: context.Canceled},
+		&url.Error{Op: "Post", Err: context.DeadlineExceeded},
+	} {
+		assert.False(t, githubadapter.MayPass(lasting), "%v", lasting)
+	}
 }
 
 func TestReleaseByTagAnswersAbsentRatherThanFailingBecauseAFirstPublishHasNoRelease(t *testing.T) {

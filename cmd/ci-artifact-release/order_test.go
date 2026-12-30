@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/gitadaptermock"
@@ -50,9 +51,6 @@ func releaseRoot(t *testing.T, withAsset bool) (string, citypes.ArtifactInput) {
 	}
 }
 
-// The order a crash cannot leave a consumer-visible half: every read and
-// every digest first, then the draft with its assets, then the tags, then
-// the publish. golden run 19 tagged first and then met a missing file.
 func TestTheWritesHappenInAnOrderACrashCannotHalve(t *testing.T) {
 	root, in := releaseRoot(t, true)
 	dir := root + "/m"
@@ -67,6 +65,7 @@ func TestTheWritesHappenInAnOrderACrashCannotHalve(t *testing.T) {
 
 	api := githubadaptermock.NewMockAPI(t)
 	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().Releases(mock.Anything, "o/r").Return(nil, nil).Once()
 	api.EXPECT().CreateDraftRelease(mock.Anything, "o/r", "v0.2.0").
 		Run(func(context.Context, string, string) { order = append(order, "draft") }).
 		Return(githubadapter.Release{ID: 9, Draft: true, UploadURL: "http://up/{?name}"}, nil).Once()
@@ -85,8 +84,54 @@ func TestTheWritesHappenInAnOrderACrashCannotHalve(t *testing.T) {
 	require.Equal(t, []string{"draft", "upload", "upload", "tag", "publish"}, order)
 }
 
-// A missing asset fails before the first write: no draft, no tag, and the
-// error names the file.
+func TestARepeatedReleaseCompletesAndPublishesTheDraftOfTheStoppedRun(t *testing.T) {
+	root, in := releaseRoot(t, true)
+	dir := root + "/m"
+
+	digest, size, err := fsadapter.Digest(filepath.Join(root, in.Artifacts[0].Location))
+	require.NoError(t, err)
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
+	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("sha-m", true, nil).Once()
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().Releases(mock.Anything, "o/r").
+		Return([]githubadapter.Release{{ID: 9, TagName: "v0.2.0", Draft: true, UploadURL: "http://up"}}, nil).Once()
+	api.EXPECT().Assets(mock.Anything, "o/r", int64(9)).Return([]githubadapter.Asset{
+		{ID: 90, Name: "tool_linux_amd64", State: githubadapter.StateUploaded, Size: size, Digest: "sha256:" + digest},
+		{ID: 91, Name: "index.json", State: githubadapter.StateUploaded, Size: 1, Digest: "sha256:before"},
+	}, nil).Once()
+	api.EXPECT().DeleteAsset(mock.Anything, "o/r", int64(91)).Return(nil).Once()
+	api.EXPECT().UploadAsset(mock.Anything, "http://up", mock.Anything, "index.json").Return(nil).Once()
+	api.EXPECT().PublishRelease(mock.Anything, "o/r", int64(9)).
+		Return(githubadapter.Release{ID: 9, HTMLURL: "http://rel/v0.2.0"}, nil).Once()
+
+	out, err := publish(t.Context(), artifactcontroller.New(), git, api, in)
+	require.NoError(t, err)
+	require.True(t, out.Published)
+	require.Empty(t, out.Tagged, "the stopped run pushed the tag already")
+}
+
+func TestTwoDraftsOfOneVersionTagNothingAndPublishNothing(t *testing.T) {
+	root, in := releaseRoot(t, true)
+	dir := root + "/m"
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
+	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("", false, nil).Once()
+
+	draft := githubadapter.Release{ID: 9, TagName: "v0.2.0", Draft: true}
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{}, false, nil).Once()
+	api.EXPECT().Releases(mock.Anything, "o/r").Return([]githubadapter.Release{draft, draft}, nil).Once()
+
+	_, err := publish(t.Context(), artifactcontroller.New(), git, api, in)
+	require.ErrorContains(t, err, "releasing v0.2.0: o/r has 2 drafts of the release v0.2.0")
+}
+
 func TestAMissingAssetTagsNothing(t *testing.T) {
 	root, in := releaseRoot(t, false)
 	dir := root + "/m"
@@ -103,8 +148,6 @@ func TestAMissingAssetTagsNothing(t *testing.T) {
 	require.Contains(t, err.Error(), "tool_linux_amd64")
 }
 
-// Tags on their remotes and a release that exists is a revision already
-// published: converged, nothing read from disk, nothing written.
 func TestAFullyPublishedRevisionConvergesWithoutReadingAssets(t *testing.T) {
 	root, in := releaseRoot(t, false)
 	dir := root + "/m"

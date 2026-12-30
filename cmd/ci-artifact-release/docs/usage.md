@@ -71,6 +71,18 @@ in the repo spec.repo names. There is no gh path: gh reads whatever token the
 host happens to carry, so it cannot be pointed at the credential the pipeline
 declared, and it is not in every image a job runs in.
 
+GitHub sometimes answers an upload with a status of 500 to 599, or the connection
+breaks. The engine tries such an upload at most 5 times and doubles the waiting time
+after each try. The log gets one line before each new try. A status of 400 to 499
+stops the release at once.
+
+A release that stopped leaves a draft, which is a release that only people who may push
+to the repository see. The next run of the same version finds this draft and uploads only
+the files that are missing or that differ in size or digest. The run stops and changes
+nothing when the repository holds two drafts of this version, or when the draft holds
+a file that the release does not have. A person must then clean up on GitHub, because
+the engine never deletes a draft.
+
 forge reads its registry of engines from the releases of forge-self-factory. In
 this repository the engine needs two stages. The stage that builds writes
 .forge-ci/artifacts/registry/index.json with the address, the kind and the
