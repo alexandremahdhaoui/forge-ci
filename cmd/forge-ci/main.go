@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/draftcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
@@ -70,6 +72,8 @@ func main() {
 
 func githubFor(git gitadapter.Git) clidriver.GitHubFor {
 	return func(tokenEnv, apiBaseURL string) clidriver.Publisher {
-		return releasecontroller.New(git, githubadapter.New(nil, apiBaseURL, citypes.SecretFromEnv(tokenEnv)))
+		api := githubadapter.New(nil, apiBaseURL, citypes.SecretFromEnv(tokenEnv))
+
+		return releasecontroller.New(git, api, draftcontroller.New(api, time.Sleep, log.Printf))
 	}
 }

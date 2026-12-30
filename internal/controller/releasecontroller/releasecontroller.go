@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package releasecontroller tags one commit and publishes its release,
-// idempotently.
-//
-// This is the operator's escape hatch, not the pipeline's release stage. The
-// pipeline releases a whole revision through the artifact port; this
-// publishes one tag somebody named by hand, which is what the generated
-// release workflow does when it is dispatched.
 package releasecontroller
 
 import (
@@ -31,6 +24,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/draftcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 )
 
@@ -45,7 +39,6 @@ var (
 	ErrUndeclared = errors.New("nothing says whether the releases of this repository need a signature")
 )
 
-// Report is what the run did, in the two halves it can do independently.
 type Report struct {
 	Tagged    bool
 	Published bool
@@ -54,21 +47,15 @@ type Report struct {
 }
 
 type Controller struct {
-	git gitadapter.Git
-	api githubadapter.API
+	git    gitadapter.Git
+	api    githubadapter.API
+	drafts *draftcontroller.Controller
 }
 
-func New(git gitadapter.Git, api githubadapter.API) *Controller {
-	return &Controller{git: git, api: api}
+func New(git gitadapter.Git, api githubadapter.API, drafts *draftcontroller.Controller) *Controller {
+	return &Controller{git: git, api: api, drafts: drafts}
 }
 
-// Publish tags sha and releases it, skipping whichever half already exists.
-//
-// Both halves are separately idempotent because they fail separately: a run
-// that tagged and then lost the network leaves the tag behind, and the
-// re-run has to finish the job rather than refuse it. A tag already pointing
-// somewhere else is the one case that refuses, because moving it changes
-// what a consumer already pinned.
 func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (Report, error) {
 	switch {
 	case strings.TrimSpace(repo) == "":
@@ -87,10 +74,6 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 
 	out := Report{}
 
-	// The remote is the authority on what was already published: a fresh
-	// checkout carries no tags, so the local list answers "absent" for a tag
-	// the remote holds, and re-creating it gets the push rejected. A remote
-	// that cannot be read is an error, never "absent".
 	hasRemote, err := c.git.HasRemote(ctx, dir)
 	if err != nil {
 		return out, fmt.Errorf("publishing %s: %w", tag, err)
@@ -112,9 +95,6 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 	}
 
 	if !onRemote {
-		// Tag decides on the union of local and remote: a leftover local tag
-		// at this commit is an interrupted run whose push this finishes, and
-		// one at another commit is refused there.
 		if err := c.git.Tag(ctx, dir, tag, sha); err != nil {
 			return out, fmt.Errorf("publishing %s: %w", tag, err)
 		}
@@ -134,15 +114,17 @@ func (c *Controller) Publish(ctx context.Context, dir, repo, tag, sha string) (R
 		return out, nil
 	}
 
-	// Draft then publish, the same two writes the pipeline's release makes:
-	// there is nothing to attach here, but one order for both means one
-	// fake and one set of expectations to reason about.
-	draft, err := c.api.CreateDraftRelease(ctx, repo, tag)
+	draft, err := c.drafts.Open(ctx, repo, tag, nil)
 	if err != nil {
 		return out, fmt.Errorf("publishing %s: %w", tag, err)
 	}
 
-	release, err := c.api.PublishRelease(ctx, repo, draft.ID)
+	unpublished, err := c.drafts.Fill(ctx, repo, draft, nil)
+	if err != nil {
+		return out, fmt.Errorf("publishing %s: %w", tag, err)
+	}
+
+	release, err := c.api.PublishRelease(ctx, repo, unpublished.ID)
 	if err != nil {
 		return out, fmt.Errorf("publishing %s: %w", tag, err)
 	}
