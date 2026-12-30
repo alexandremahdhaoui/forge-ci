@@ -150,6 +150,18 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 
 	mustRun(t, repo, "git", "update-ref", "HEAD", "HEAD~1")
 	lockTwiceAndStayDirty("git lost the commit, and the line is still there")
+
+	contentOfGit := mustRun(t, repo, "git", "show", "HEAD:go.mod")
+	require.Contains(t, contentOfGit, "v1.5.0")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "go.mod"), []byte(contentOfGit), 0o600))
+	mustRun(t, root, "forge-factory", "sync")
+
+	written, err := os.ReadFile(filepath.Join(repo, "go.mod"))
+	require.NoError(t, err)
+	require.Contains(t, string(written), "v1.6.0")
+
+	out, _ = run(t, root, "forge-ci", "apply", "--config", config)
+	require.NotContains(t, out, "-dirty", "a person who follows the advice of the refusal gets a clean revision")
 }
 
 func TestARealFactoryNamesAGoModThatGitIgnoresAndThatAPersonWrote(t *testing.T) {

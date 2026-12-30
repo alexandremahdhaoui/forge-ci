@@ -281,7 +281,7 @@ engines:
       workflows:
         - name: ci
           signature:
-            stage: index
+            stage: build
             secret: KEY
   - alias: publish
     type: artifact
@@ -300,12 +300,11 @@ stages:
         engine: actions
         targets:
           - build
-  - name: index
-    substages:
       - name: registry
         engine: publish
-        uses:
-          - build/default
+        uses: []
+        needs:
+          - default
   - name: release
     substages:
       - name: default

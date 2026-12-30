@@ -22,6 +22,7 @@ import (
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/gitadaptermock"
+	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -126,8 +127,11 @@ func TestUncommittedWorkIsNoMistakeWhenNothingGetsReleased(t *testing.T) {
 	git.EXPECT().LatestTag(mock.Anything, mock.Anything, mock.Anything).Return("v0.2.4", nil).Maybe()
 	git.EXPECT().SubjectsSince(mock.Anything, mock.Anything, "v0.2.4").Return([]string{}, nil).Once()
 
+	p := releasingPipeline()
+	p.Versioning.Strategy = config.StrategySemantic
+
 	report, err := reconcile(t, f.caller(), git, clock()).
-		Apply(context.Background(), releasingPipeline(), "/work", reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
+		Apply(context.Background(), p, "/work", reconcilecontroller.Options{Phase: reconcilecontroller.PhaseEvaluate})
 	require.NoError(t, err)
 	require.True(t, report.Skipped)
 }
