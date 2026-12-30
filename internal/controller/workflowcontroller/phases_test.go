@@ -87,7 +87,8 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 		}
 	}
 
-	declared := []any{map[string]any{"name": "SIGNING_KEY", "fromEnv": "SIGNING_KEY"}}
+	another := []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
+	declared := append(another, map[string]any{"name": "SIGNING_KEY", "fromEnv": "SIGNING_KEY"})
 
 	_, err := workflowcontroller.ParseSpec(spec("stage", declared))
 	require.NoError(t, err)
@@ -96,8 +97,6 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 		_, err = workflowcontroller.ParseSpec(spec(jobs, declared))
 		require.ErrorContains(t, err, "signature requires kind: command and jobs: stage")
 	}
-
-	another := []any{map[string]any{"name": "TOKEN", "fromEnv": "TOKEN"}}
 
 	for _, secrets := range [][]any{nil, another} {
 		_, err = workflowcontroller.ParseSpec(spec("stage", secrets))
@@ -167,9 +166,6 @@ func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(ci, "jobs:\n"))
 }
 
-// jobs: substage cuts each stage into one job per substage, running beside
-// each other, and one promotion job that needs them all. The next stage needs
-// the promotion.
 func TestJobsPerSubstageWaitOnEverySubstageOfTheStageBefore(t *testing.T) {
 	t.Parallel()
 
@@ -190,12 +186,8 @@ func TestJobsPerSubstageWaitOnEverySubstageOfTheStageBefore(t *testing.T) {
 		assert.Contains(t, ci, want)
 	}
 
-	// A stage's promotion has no job. The jobs of the stage after it wait on
-	// every substage of this one, and each works the promotion out from the
-	// same run records - which costs a state read, not a whole runner.
 	assert.NotContains(t, ci, "promotion-gate")
 	assert.NotContains(t, ci, "--promote")
-	// Two fixed jobs and one per substage. Nothing else.
 	assert.Equal(t, 6, strings.Count(ci, "runs-on: ubuntu-latest"))
 
 	assert.Equal(t, 4, strings.Count(ci, "name: built-"))
@@ -205,10 +197,6 @@ func TestJobsPerSubstageWaitOnEverySubstageOfTheStageBefore(t *testing.T) {
 	assert.Equal(t, 6, strings.Count(ci, "forge clone git@github.com:o/r.git ."))
 }
 
-// What a substage declares it needs becomes an edge between the two jobs,
-// and a job that waits on a sibling brings back what the sibling built. At
-// stage granularity nothing is rendered for it: the waves run inside the
-// one job.
 func TestASubstageNeedRendersAsAnEdgeBetweenItsJobs(t *testing.T) {
 	t.Parallel()
 
@@ -237,16 +225,11 @@ func TestASubstageNeedRendersAsAnEdgeBetweenItsJobs(t *testing.T) {
 		assert.Contains(t, ci, want)
 	}
 
-	// The first substage has nothing to bring back; the two that wait on a
-	// sibling do, even though no stage runs before this one.
 	first := ci[strings.Index(ci, "  release-artifacts:"):strings.Index(ci, "  release-container:")]
 	assert.NotContains(t, first, "pattern: built-")
 	assert.Equal(t, 2, strings.Count(ci, "pattern: built-"))
 }
 
-// With no stage names handed in - an older core - the stages are one job,
-// which is the shape every phased workflow had before the names crossed
-// the wire.
 func TestPhasesWithoutStageNamesRenderOneStagesJob(t *testing.T) {
 	t.Parallel()
 
@@ -259,8 +242,6 @@ func TestPhasesWithoutStageNamesRenderOneStagesJob(t *testing.T) {
 	assert.Contains(t, ci, "name: built-${{ github.run_id }}-stages\n")
 }
 
-// A stage may not take a fixed job's name: the jobs would collide and the
-// needs graph would read itself.
 func TestAStageNamedLikeAFixedJobIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -282,9 +263,6 @@ func TestAStageNamedLikeAFixedJobIsRefused(t *testing.T) {
 	require.Contains(t, err.Error(), `two jobs would be named "build-unit-tests"`)
 }
 
-// jobs is how a command workflow is cut, and a value nobody implements is
-// refused by name. The default is whole: one job running the whole apply,
-// which is what every pipeline was before phases existed.
 func TestJobsIsOneOfThreeCutsAndDefaultsToWhole(t *testing.T) {
 	t.Parallel()
 
@@ -312,14 +290,11 @@ func TestJobsIsOneOfThreeCutsAndDefaultsToWhole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, workflowcontroller.JobsWhole, parsed.Jobs, "the default is one whole job")
 
-	// The key that used to switch phases on is refused naming its fold.
 	spec["phases"] = true
 	_, err = workflowcontroller.ParseSpec(spec)
 	require.ErrorContains(t, err, "phases is no longer a key; write jobs: stage")
 }
 
-// With phases off, nothing changes: the ignore list is the only new line,
-// and only when it is set.
 func TestPathsIgnoreRendersOnlyWhenSet(t *testing.T) {
 	t.Parallel()
 
@@ -338,9 +313,6 @@ func TestPathsIgnoreRendersOnlyWhenSet(t *testing.T) {
 	assert.NotContains(t, files[0].Content, "paths-ignore")
 }
 
-// A job's title is what a person reads in a list of jobs, so it is derived
-// from the names the pipeline already carries. A pipeline that would rather
-// say something else declares a display name, and that is used verbatim.
 func TestAJobIsTitledByTheFactoryWhenTheFactorySaysSo(t *testing.T) {
 	t.Parallel()
 
@@ -360,11 +332,8 @@ func TestAJobIsTitledByTheFactoryWhenTheFactorySaysSo(t *testing.T) {
 	ci := renderCI(t, spec)
 
 	for _, want := range []string{
-		// Derived, both halves, because this stage declares nothing.
 		"  check-configs:\n    name: check › configs\n",
-		// The stage's own name reaches its substages.
 		"  publish-members:\n    name: Ship it › members\n",
-		// A substage that says what it does says it verbatim.
 		"  publish-dist:\n    name: Cross-build every executable\n",
 	} {
 		assert.Contains(t, ci, want)
@@ -388,10 +357,6 @@ func TestAUsesDeclarationBringsBackOnlyTheJobsItNamed(t *testing.T) {
 	assert.Contains(t, ci, "pattern: built-${{ github.run_id }}-build-default\n")
 }
 
-// Every literal the renderer used to hold is the spec's now, and a spec
-// that says nothing renders exactly what it did: the goldens prove the
-// second half, and this proves the first by setting each key and reading
-// it back out of the file.
 func TestTheJobShapeIsTheSpecs(t *testing.T) {
 	t.Parallel()
 
@@ -428,7 +393,6 @@ func TestTheJobShapeIsTheSpecs(t *testing.T) {
 	assert.NotContains(t, ci, "@v6")
 }
 
-// caches: [] is no cache at all, which is different from saying nothing.
 func TestAnEmptyCachesListRendersNoCacheStep(t *testing.T) {
 	t.Parallel()
 
@@ -440,15 +404,12 @@ func TestAnEmptyCachesListRendersNoCacheStep(t *testing.T) {
 	assert.NotContains(t, ci, "actions/cache")
 	assert.NotContains(t, ci, "tool store")
 
-	// Saying nothing keeps the tool store.
 	spec.Caches = nil
 	ci = renderCI(t, spec)
 	assert.Contains(t, ci, "      - name: Restore the tool store\n        id: tool-store\n        uses: actions/cache/restore@v6\n        with:\n          path: ~/.cache/forge\n")
 	assert.Contains(t, ci, "      - name: Save the tool store\n")
 }
 
-// A key this spec does not name fails by name, and a key it used to name
-// fails naming the key that carries it now.
 func TestAnUnknownOrRetiredKeyIsRefusedByName(t *testing.T) {
 	t.Parallel()
 
@@ -456,6 +417,7 @@ func TestAnUnknownOrRetiredKeyIsRefusedByName(t *testing.T) {
 		return map[string]any{
 			"repo": "o/r", "container": map[string]any{"ref": "img"},
 			"workspace": map[string]any{"bootstrapCommand": "forge clone x ."},
+			"secrets":   []any{map[string]any{"name": "S"}},
 			"workflows": []any{map[string]any{
 				"name": "ci", "kind": "command", "command": "true", "secret": "S",
 				"on": map[string]any{"events": []any{"member-pushed"}},
@@ -493,15 +455,11 @@ func TestAnUnknownOrRetiredKeyIsRefusedByName(t *testing.T) {
 		require.ErrorContains(t, err, old+" is no longer a key; write "+now)
 	}
 
-	// on.push needs branches: a push block with nothing to match starts
-	// nothing, silently.
 	spec = base()
 	spec["workflows"].([]any)[0].(map[string]any)["on"] = map[string]any{"push": map[string]any{}}
 	_, err = workflowcontroller.ParseSpec(spec)
 	require.ErrorContains(t, err, "on.push needs branches")
 
-	// And the parsed shape reaches the render: on.push.ignorePaths is the
-	// platform's paths-ignore.
 	spec = base()
 	spec["workflows"].([]any)[0].(map[string]any)["on"] = map[string]any{
 		"push": map[string]any{"branches": []any{"main"}, "ignorePaths": []any{"*.md"}},

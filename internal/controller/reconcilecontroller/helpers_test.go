@@ -68,6 +68,7 @@ type fakeEngines struct {
 
 	index      string
 	runOutputs map[string]citypes.RunOutput
+	runInputs  []citypes.RunInput
 	gateStatus citypes.Status
 	promote    *citypes.PromotionOutput
 	failOn     map[call]error
@@ -81,6 +82,9 @@ type fakeEngines struct {
 
 	reconcilePublished bool
 
+	secretsOfTheEngines  []string
+	secretsOfTheManagers []string
+
 	waitsForASignature bool
 }
 
@@ -88,8 +92,10 @@ var plain = reconcilecontroller.Options{}
 
 func newFakeEngines(t *testing.T) *fakeEngines {
 	return &fakeEngines{
-		t:          t,
-		store:      map[string]string{},
+		t: t,
+		store: map[string]string{
+			reconcilecontroller.KindOwned + "/" + reconcilecontroller.SecretNamesKey: "[]",
+		},
 		runOutputs: map[string]citypes.RunOutput{},
 		gateStatus: citypes.StatusPassed,
 		failOn:     map[call]error{},
@@ -141,7 +147,7 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		declared := append([]citypes.Resource{}, f.declared...)
 		f.mu.Unlock()
 
-		return assign(out, citypes.DeclareOutput{Resources: declared})
+		return assign(out, citypes.DeclareOutput{Resources: declared, SecretNames: f.secretsOfTheEngines})
 	case tool == "reconcile":
 		var input citypes.ReconcileInput
 		require.NoError(f.t, remarshal(in, &input))
@@ -161,7 +167,7 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 
 		return assign(out, citypes.ReconcileOutput{
 			Owned: owned, Actions: []string{"reconciled"}, Changed: f.reconcileChanged,
-			Published: f.reconcilePublished,
+			Published: f.reconcilePublished, SecretNames: f.secretsOfTheManagers,
 		})
 	case uri == uriState && tool == "get":
 		var input citypes.StateGetInput
@@ -185,6 +191,10 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 	case uri == uriCompute && tool == "run":
 		var input citypes.RunInput
 		require.NoError(f.t, remarshal(in, &input))
+
+		f.mu.Lock()
+		f.runInputs = append(f.runInputs, input)
+		f.mu.Unlock()
 
 		result, ok := f.runOutputs[input.Stage+"/"+input.Substage]
 		if !ok {

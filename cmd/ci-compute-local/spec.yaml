@@ -62,10 +62,12 @@ notes: 'A failing target is **not** an error. It returns `status: failed`. An er
 
   of the repository stands in front of the line, for example `my-repo | `.
 
-  The log and the run record hide the value of each environment variable whose
+  The log and the run record hide the value of each secret that the pipeline
 
-  name ends with `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. A value with fewer than
+  declares, and of each environment variable whose name ends with `TOKEN`,
 
-  8 characters stays visible. The base64 form of a value is hidden too, but not
+  `SECRET`, `PASSWORD` or `KEY`. A value with fewer than 8 characters stays
+
+  visible. The base64 form of a value is hidden too, but not
 
   when it contains line breaks or more text in front of the value.'

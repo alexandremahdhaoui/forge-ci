@@ -36,7 +36,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: []string{tokenEnv(in.Spec)}}, nil
 		},
 		Publish: func(ctx context.Context, in ArtifactInput) (*ArtifactOutput, error) {
 			artifacts, err := toArtifacts(in.Artifacts)
@@ -66,13 +66,17 @@ func NewHandlers() Handlers {
 	}
 }
 
-func registryFor(spec map[string]any) containeradapter.Registry {
-	tokenEnv, _ := spec["tokenEnv"].(string)
-	if tokenEnv == "" {
-		tokenEnv = "GITHUB_TOKEN"
+func tokenEnv(spec map[string]any) string {
+	name, _ := spec["tokenEnv"].(string)
+	if name == "" {
+		name = "GITHUB_TOKEN"
 	}
 
-	return &containeradapter.Remote{Token: citypes.SecretFromEnv(tokenEnv)}
+	return name
+}
+
+func registryFor(spec map[string]any) containeradapter.Registry {
+	return &containeradapter.Remote{Token: citypes.SecretFromEnv(tokenEnv(spec))}
 }
 
 func publish(

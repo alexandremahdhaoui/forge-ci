@@ -48,7 +48,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: out.SecretNames}, nil
 		},
 		Run: func(ctx context.Context, in RunInput) (*RunOutput, error) {
 			if built != nil {

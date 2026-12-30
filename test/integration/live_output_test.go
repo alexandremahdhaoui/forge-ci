@@ -34,6 +34,7 @@ func TestTheLogHoldsEachLineOfAGreenTargetWithoutItsSecretsOverMCP(t *testing.T)
 	repo := filepath.Join(root, "golden-rust")
 	require.NoError(t, os.Mkdir(repo, 0o750))
 	t.Setenv("FORGE_CI_GITHUB_TOKEN", "a-secret-value")
+	t.Setenv("DEPLOY_PAT", "another-secret-value")
 
 	var log bytes.Buffer
 
@@ -52,10 +53,11 @@ func TestTheLogHoldsEachLineOfAGreenTargetWithoutItsSecretsOverMCP(t *testing.T)
 			Root:     root,
 			Targets: []citypes.Target{{
 				Alias: "test-all", Binary: "sh",
-				Args: []string{"-c", "echo 12 tests passed; echo token $FORGE_CI_GITHUB_TOKEN >&2"},
+				Args: []string{"-c", "echo 12 tests passed; echo token $FORGE_CI_GITHUB_TOKEN >&2; echo pat $DEPLOY_PAT"},
 				In:   []string{"golden-rust"},
 			}},
-			Repos: []citypes.RepoCheckout{{Name: "golden-rust", Path: repo, SHA: "abc"}},
+			Repos:       []citypes.RepoCheckout{{Name: "golden-rust", Path: repo, SHA: "abc"}},
+			SecretNames: []string{"DEPLOY_PAT"},
 		}, &out)
 	require.NoError(t, err)
 	require.Equal(t, citypes.StatusPassed, out.Status, out.Output)
@@ -64,6 +66,8 @@ func TestTheLogHoldsEachLineOfAGreenTargetWithoutItsSecretsOverMCP(t *testing.T)
 	require.NotContains(t, log.String(), "a-secret-value")
 	require.Contains(t, out.Output, "token [redacted]\n")
 	require.NotContains(t, out.Output, "a-secret-value")
+	require.Contains(t, log.String(), "golden-rust | pat [redacted]\n")
+	require.Contains(t, out.Output, "pat [redacted]\n")
 }
 
 func TestATargetRunsToItsEndAfterTheReaderOfTheLogLeftOverMCP(t *testing.T) {

@@ -183,6 +183,29 @@ type SignatureSpec struct {
 	Secret string `json:"secret"`
 }
 
+const tokenOfTheJob = "GITHUB_TOKEN"
+
+func (s Spec) declares(secret string) bool {
+	return slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == secret })
+}
+
+func (s Spec) lintSecrets() error {
+	named := [][2]string{{"tokenEnv", s.TokenEnv}, {"runner", s.Runner.Secret}}
+	for _, w := range s.Workflows {
+		named = append(named, [2]string{fmt.Sprintf("workflow %q", w.Name), w.Secret})
+	}
+
+	for _, use := range named {
+		if place, secret := use[0], use[1]; secret != "" && secret != tokenOfTheJob && !s.declares(secret) {
+			return fmt.Errorf("%s names the secret %q, and the list secrets does not declare it, so the log could show it. "+
+				"write these lines into the spec of this engine:\nsecrets:\n  - name: %s\n    fromEnv: %s",
+				place, secret, secret, secret)
+		}
+	}
+
+	return nil
+}
+
 func (s Spec) checkSignatures() error {
 	for _, w := range s.Workflows {
 		given := w.Signature
@@ -195,7 +218,7 @@ func (s Spec) checkSignatures() error {
 			return fmt.Errorf("workflow %q: every job that publishes gets the secret %s, so it cannot be the key of the signature", w.Name, given.Secret)
 		case w.Kind != KindCommand || s.Jobs != JobsPerStage:
 			return fmt.Errorf("workflow %q: signature requires kind: %s and jobs: %s", w.Name, KindCommand, JobsPerStage)
-		case !slices.ContainsFunc(s.Secrets, func(declared SecretSpec) bool { return declared.Name == given.Secret }):
+		case !s.declares(given.Secret):
 			return fmt.Errorf("workflow %q: signature names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
 		}
 	}
@@ -239,7 +262,7 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 	}
 
 	if s.TokenEnv == "" {
-		s.TokenEnv = "GITHUB_TOKEN"
+		s.TokenEnv = tokenOfTheJob
 	}
 
 	if s.Ref == "" {
@@ -321,6 +344,10 @@ func ParseSpec(raw map[string]any) (Spec, error) {
 	}
 
 	if err := s.checkSignatures(); err != nil {
+		return Spec{}, err
+	}
+
+	if err := s.lintSecrets(); err != nil {
 		return Spec{}, err
 	}
 
@@ -557,9 +584,16 @@ func (c *Controller) Declare(
 		})
 	}
 
+	names := []string{spec.TokenEnv}
+
 	for _, s := range spec.Secrets {
 		if s.Name == "" {
 			return citypes.DeclareOutput{}, errors.New("a secrets entry has no name")
+		}
+
+		names = append(names, s.Name)
+		if s.FromEnv != "" {
+			names = append(names, s.FromEnv)
 		}
 
 		resources = append(resources, citypes.Resource{
@@ -578,7 +612,7 @@ func (c *Controller) Declare(
 		})
 	}
 
-	return citypes.DeclareOutput{Resources: resources}, nil
+	return citypes.DeclareOutput{Resources: resources, SecretNames: names}, nil
 }
 
 func (c *Controller) Run(ctx context.Context, in citypes.RunInput) (citypes.RunOutput, error) {

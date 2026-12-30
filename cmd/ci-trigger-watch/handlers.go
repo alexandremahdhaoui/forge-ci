@@ -23,11 +23,6 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// NewHandlers wires the watch trigger into the generated tool surface.
-//
-// A generated wire type is not an internal type. The mapping is explicit
-// rather than a JSON round trip, so a schema that changes shape is a compile
-// error here instead of a field that silently stops arriving.
 func NewHandlers() Handlers {
 	ctrl := triggercontroller.New(gitadapter.New(execadapter.New()))
 
@@ -38,7 +33,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: out.SecretNames}, nil
 		},
 		Poll: func(ctx context.Context, in DeclareInput) (*TriggerOutput, error) {
 			out, err := ctrl.Poll(ctx, in.Spec)

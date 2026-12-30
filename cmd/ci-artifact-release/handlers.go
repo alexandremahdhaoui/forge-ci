@@ -49,7 +49,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
+			return &DeclareOutput{Resources: fromResources(out.Resources), SecretNames: []string{tokenEnv(in.Spec)}}, nil
 		},
 		Publish: func(ctx context.Context, in ArtifactInput) (*ArtifactOutput, error) {
 			artifacts, err := toArtifacts(in.Artifacts)
@@ -113,15 +113,19 @@ func fromResources(in []citypes.Resource) []Resource {
 	return out
 }
 
-func apiFor(spec map[string]any) githubadapter.API {
-	tokenEnv, _ := spec["tokenEnv"].(string)
-	if tokenEnv == "" {
-		tokenEnv = "GITHUB_TOKEN"
+func tokenEnv(spec map[string]any) string {
+	name, _ := spec["tokenEnv"].(string)
+	if name == "" {
+		name = "GITHUB_TOKEN"
 	}
 
+	return name
+}
+
+func apiFor(spec map[string]any) githubadapter.API {
 	base, _ := spec["apiBaseURL"].(string)
 
-	return githubadapter.New(nil, base, citypes.SecretFromEnv(tokenEnv))
+	return githubadapter.New(nil, base, citypes.SecretFromEnv(tokenEnv(spec)))
 }
 
 func publish(

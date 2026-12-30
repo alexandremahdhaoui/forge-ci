@@ -34,8 +34,8 @@ type liveLines struct {
 	rest   []byte
 }
 
-func NewLive(out io.Writer) OS {
-	return OS{live: &liveLog{out: out}}
+func NewLive(out io.Writer, secretNames ...string) OS {
+	return OS{live: &liveLog{out: out}, secretNames: secretNames}
 }
 
 func (l *liveLog) lines(dir string, hide *strings.Replacer) *liveLines {

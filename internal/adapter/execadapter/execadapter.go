@@ -38,7 +38,8 @@ type Runner interface {
 }
 
 type OS struct {
-	live *liveLog
+	live        *liveLog
+	secretNames []string
 }
 
 var _ Runner = OS{}
@@ -74,7 +75,7 @@ func (o OS) RunEnv(
 	secrets := strings.NewReplacer()
 
 	if o.live != nil {
-		secrets = citypes.HideSecretsOf(cmd.Env)
+		secrets = citypes.HideSecretsOf(cmd.Env, o.secretNames...)
 
 		shownOut, shownErr := o.live.lines(dir, secrets), o.live.lines(dir, secrets)
 		defer shownOut.end()

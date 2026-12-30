@@ -284,6 +284,10 @@ func (c *Controller) applyPhases(
 		return report, nil
 	}
 
+	if index.secretNames, err = c.readSecretNames(ctx, index); err != nil {
+		return Report{}, err
+	}
+
 	if opts.Stage != "" {
 		return c.applyNamedStage(ctx, p, index, root, revision, decision, opts, report)
 	}
@@ -787,16 +791,17 @@ func (c *Controller) applySubstage(
 	started := c.now()
 
 	out, err := c.run(ctx, engine, citypes.RunInput{
-		Revision: revision.ID,
-		Version:  decision.Version,
-		Stage:    stage.Name,
-		Substage: sub.Name,
-		Sync:     sub.Sync,
-		Targets:  index.targets(p, sub.Targets),
-		Params:   sub.Params,
-		Repos:    checkouts(p, root, revision),
-		Root:     root,
-		Spec:     orEmpty(engine.Spec),
+		Revision:    revision.ID,
+		Version:     decision.Version,
+		Stage:       stage.Name,
+		Substage:    sub.Name,
+		Sync:        sub.Sync,
+		Targets:     index.targets(p, sub.Targets),
+		Params:      sub.Params,
+		Repos:       checkouts(p, root, revision),
+		Root:        root,
+		SecretNames: index.secretNames,
+		Spec:        orEmpty(engine.Spec),
 	})
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: %w", stage.Name, sub.Name, err)
@@ -916,6 +921,7 @@ func (c *Controller) reconcileResources(
 	}
 
 	byManager := map[string][]citypes.Resource{}
+	names := []string{}
 
 	for _, engine := range p.Engines {
 		var declared citypes.DeclareOutput
@@ -928,6 +934,7 @@ func (c *Controller) reconcileResources(
 		}
 
 		byManager[engine.Manager] = append(byManager[engine.Manager], declared.Resources...)
+		names = append(names, declared.SecretNames...)
 	}
 
 	aliases := make([]string, 0, len(byManager))
@@ -971,6 +978,7 @@ func (c *Controller) reconcileResources(
 		}
 
 		actions = append(actions, out.Actions...)
+		names = append(names, out.SecretNames...)
 
 		if out.Changed {
 			changed = true
@@ -987,6 +995,10 @@ func (c *Controller) reconcileResources(
 
 	if !opts.DryRun {
 		if err := c.writeOwnership(ctx, index, merged); err != nil {
+			return nil, false, false, err
+		}
+
+		if err := c.writeSecretNames(ctx, index, names); err != nil {
 			return nil, false, false, err
 		}
 	}

@@ -25,11 +25,6 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// NewHandlers wires the github manager into the generated tool surface.
-//
-// The realizer is built per call: the API base and the token variable come
-// from the manager spec, and the token itself is read from the environment
-// at realize time - it never crosses the wire and never lands in state.
 func NewHandlers() Handlers {
 	fs := fsadapter.New()
 
@@ -46,7 +41,10 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			return fromReconcileOutput(out), nil
+			answer := fromReconcileOutput(out)
+			answer.SecretNames = []string{tokenEnv(in.Spec)}
+
+			return answer, nil
 		},
 	}
 }

@@ -354,7 +354,8 @@ func specMap(t *testing.T) map[string]any {
 		"workspace": map[string]any{
 			"bootstrapCommand": "true", "toolchainScript": "true\n",
 		},
-		"runner": map[string]any{"name": "ci-runner", "secret": "S"},
+		"secrets": []any{map[string]any{"name": "S"}},
+		"runner":  map[string]any{"name": "ci-runner", "secret": "S"},
 	}
 }
 
@@ -365,6 +366,7 @@ func TestDeclareEmitsEveryGitHubResource(t *testing.T) {
 
 	spec := specMap(t)
 	spec["secrets"] = []any{map[string]any{"name": "FORGE_CI_GITHUB_TOKEN"}}
+	spec["runner"] = map[string]any{"name": "ci-runner", "secret": "FORGE_CI_GITHUB_TOKEN"}
 	spec["workflows"] = []any{
 		map[string]any{"name": "release", "kind": "release", "secret": "FORGE_CI_GITHUB_TOKEN"},
 	}
@@ -643,7 +645,7 @@ func TestDeclareRefusesANamelessSecret(t *testing.T) {
 	c := workflow(t, unusedAPI(t), fsadaptermock.NewMockFS(t), time.Now, time.Sleep)
 
 	spec := specMap(t)
-	spec["secrets"] = []any{map[string]any{"fromEnv": "X"}}
+	spec["secrets"] = []any{map[string]any{"name": "S"}, map[string]any{"fromEnv": "X"}}
 
 	_, err := c.Declare(spec, "", nil, nil)
 	require.ErrorContains(t, err, "secrets entry has no name")

@@ -26,7 +26,7 @@ hand-edited workflow drifts back to what the spec says.
 ## By hand
 
 ```sh
-echo '{"spec":{"repo":"o/r","runner":{"name":"ci-runner","secret":"FORGE_CI_GITHUB_TOKEN"}}}' \
+echo '{"spec":{"repo":"o/r","secrets":[{"name":"FORGE_CI_GITHUB_TOKEN"}],"runner":{"name":"ci-runner","secret":"FORGE_CI_GITHUB_TOKEN"}}}' \
   | ci-compute-github declare
 ```
 

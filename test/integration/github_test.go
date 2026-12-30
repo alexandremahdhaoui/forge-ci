@@ -358,6 +358,7 @@ func TestTheGitHubComputeReadsTheContainerPinUnderTheRootOverMCP(t *testing.T) {
 			"repo":      "o/r",
 			"container": map[string]any{"file": ".forge/toolchain-image"},
 			"workspace": map[string]any{"bootstrapCommand": "true"},
+			"secrets":   []any{map[string]any{"name": "FORGE_CI_GITHUB_TOKEN"}},
 			"runner":    map[string]any{"name": "ci-runner", "secret": "FORGE_CI_GITHUB_TOKEN"},
 		}}, &out)
 	require.NoError(t, err)

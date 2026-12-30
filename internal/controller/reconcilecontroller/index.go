@@ -29,6 +29,8 @@ type engineIndex struct {
 	stateURI   string
 	stateSpec  map[string]any
 
+	secretNames []string
+
 	recordRoot   string
 	records      map[string]citypes.Run
 	withoutState bool

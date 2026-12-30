@@ -36,7 +36,7 @@ tools:
   does: Bring artifacts a put handed out back to their paths under the root, bytes verified.
 example:
   tool: declare
-  input: '{"spec":{"repo":"o/r","runner":{"name":"ci-runner","secret":"FORGE_CI_GITHUB_TOKEN"}}}'
+  input: '{"spec":{"repo":"o/r","secrets":[{"name":"FORGE_CI_GITHUB_TOKEN"}],"runner":{"name":"ci-runner","secret":"FORGE_CI_GITHUB_TOKEN"}}}'
 notes: 'A remote run that concludes red is a run with status failed, never an
 
   error: an error means the machinery broke. The dispatched script is built
@@ -137,7 +137,7 @@ spec:
 - key: secrets
   type: list
   required: false
-  means: The Actions secrets to seal, each with name and the fromEnv variable its value is read from (default GITHUB_TOKEN).
+  means: The Actions secrets to seal, each with name and the fromEnv variable its value is read from (default GITHUB_TOKEN). The list must contain each secret that a workflow, the runner or tokenEnv names. Only GITHUB_TOKEN needs no entry, because GitHub gives this token to each job. A run hides the values of these secrets in its output.
 - key: workflows
   type: list
   required: false

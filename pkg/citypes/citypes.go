@@ -117,7 +117,8 @@ type DeclaredRepo struct {
 }
 
 type DeclareOutput struct {
-	Resources []Resource `json:"resources"`
+	Resources   []Resource `json:"resources"`
+	SecretNames []string   `json:"secretNames,omitempty"`
 }
 
 const DefaultCommitPrefix = "forge-ci:"
@@ -142,10 +143,11 @@ type ReconcileInput struct {
 }
 
 type ReconcileOutput struct {
-	Owned     []Ownership `json:"owned"`
-	Actions   []string    `json:"actions"`
-	Changed   bool        `json:"changed,omitempty"`
-	Published bool        `json:"published,omitempty"`
+	Owned       []Ownership `json:"owned"`
+	Actions     []string    `json:"actions"`
+	Changed     bool        `json:"changed,omitempty"`
+	Published   bool        `json:"published,omitempty"`
+	SecretNames []string    `json:"secretNames,omitempty"`
 }
 
 type RepoCheckout struct {
@@ -163,16 +165,17 @@ type Target struct {
 }
 
 type RunInput struct {
-	Revision string            `json:"revision"`
-	Version  string            `json:"version,omitempty"`
-	Stage    string            `json:"stage"`
-	Substage string            `json:"substage"`
-	Sync     bool              `json:"sync,omitempty"`
-	Targets  []Target          `json:"targets"`
-	Params   map[string]string `json:"params,omitempty"`
-	Repos    []RepoCheckout    `json:"repos,omitempty"`
-	Root     string            `json:"root"`
-	Spec     map[string]any    `json:"spec,omitempty"`
+	Revision    string            `json:"revision"`
+	Version     string            `json:"version,omitempty"`
+	Stage       string            `json:"stage"`
+	Substage    string            `json:"substage"`
+	Sync        bool              `json:"sync,omitempty"`
+	Targets     []Target          `json:"targets"`
+	Params      map[string]string `json:"params,omitempty"`
+	Repos       []RepoCheckout    `json:"repos,omitempty"`
+	Root        string            `json:"root"`
+	SecretNames []string          `json:"secretNames,omitempty"`
+	Spec        map[string]any    `json:"spec,omitempty"`
 }
 
 type ForgeResult struct {

@@ -36,18 +36,23 @@ func survivesAClosedLog() {
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
+func compute(files fsadapter.FS, secretNames ...string) (*computecontroller.Controller, error) {
+	return computecontroller.New(
+		execadapter.NewLive(os.Stderr, secretNames...), forgeadapter.New(files, secretNames...),
+		files, gitadapter.New(execadapter.New()), time.Now)
+}
+
 func NewHandlers() Handlers {
 	survivesAClosedLog()
 
 	files := fsadapter.New()
-	ctrl, built := computecontroller.New(
-		execadapter.NewLive(os.Stderr), forgeadapter.New(files), files, gitadapter.New(execadapter.New()), time.Now)
 	artifactDir, artifactDirBuilt := artifactdircontroller.New(files)
 
 	return Handlers{
 		Declare: func(_ context.Context, in DeclareInput) (*DeclareOutput, error) {
-			if built != nil {
-				return nil, built
+			ctrl, err := compute(files)
+			if err != nil {
+				return nil, err
 			}
 
 			out, err := ctrl.Declare(in.Spec)
@@ -58,8 +63,9 @@ func NewHandlers() Handlers {
 			return &DeclareOutput{Resources: fromResources(out.Resources)}, nil
 		},
 		Run: func(ctx context.Context, in RunInput) (*RunOutput, error) {
-			if built != nil {
-				return nil, built
+			ctrl, err := compute(files, in.SecretNames...)
+			if err != nil {
+				return nil, err
 			}
 
 			out, err := ctrl.Run(ctx, toRunInput(in))

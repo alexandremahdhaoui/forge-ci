@@ -34,13 +34,14 @@ type Harvester interface {
 }
 
 type Store struct {
-	fs fsadapter.FS
+	fs          fsadapter.FS
+	secretNames []string
 }
 
 var _ Harvester = Store{}
 
-func New(fs fsadapter.FS) Store {
-	return Store{fs: fs}
+func New(fs fsadapter.FS, secretNames ...string) Store {
+	return Store{fs: fs, secretNames: secretNames}
 }
 
 func (s Store) Harvest(dir string, since time.Time) (*citypes.ForgeResult, error) {
@@ -74,7 +75,7 @@ func (s Store) Harvest(dir string, since time.Time) (*citypes.ForgeResult, error
 
 	sort.Strings(names)
 
-	secrets := citypes.HideSecretsOf(os.Environ())
+	secrets := citypes.HideSecretsOf(os.Environ(), s.secretNames...)
 
 	for _, name := range names {
 		report := store.TestReports[name]

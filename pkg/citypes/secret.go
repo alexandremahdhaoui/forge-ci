@@ -35,12 +35,14 @@ func (Secret) GoString() string { return Redacted }
 
 func SecretFromEnv(variable string) Secret { return Secret(os.Getenv(variable)) }
 
-func HideSecretsOf(environment []string) *strings.Replacer {
+func HideSecretsOf(environment []string, declared ...string) *strings.Replacer {
 	var secrets []string
 
 	for _, variable := range environment {
 		name, value, _ := strings.Cut(variable, "=")
-		if !namesASecret(name) || len(value) < shortestSecret {
+		value = strings.TrimSpace(value)
+
+		if !slices.Contains(declared, name) && !namesASecret(name) || len(value) < shortestSecret {
 			continue
 		}
 
