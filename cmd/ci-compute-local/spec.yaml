@@ -62,8 +62,8 @@ notes: 'A failing target is **not** an error. It returns `status: failed`. An er
 
   of the repository stands in front of the line, for example `golden-rust | `.
 
-  A line hides the value of each environment variable whose name ends with
+  The log and the run record hide the value of each environment variable whose
 
-  `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. A value with fewer than 8 characters
+  name ends with `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. A value with fewer than
 
-  stays visible.'
+  8 characters stays visible.'

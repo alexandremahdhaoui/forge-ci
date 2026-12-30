@@ -62,6 +62,8 @@ func TestTheLogHoldsEachLineOfAGreenTargetWithoutItsSecretsOverMCP(t *testing.T)
 	require.Contains(t, log.String(), "golden-rust | 12 tests passed\n")
 	require.Contains(t, log.String(), "golden-rust | token [redacted]\n")
 	require.NotContains(t, log.String(), "a-secret-value")
+	require.Contains(t, out.Output, "token [redacted]\n")
+	require.NotContains(t, out.Output, "a-secret-value")
 }
 
 func TestATargetRunsToItsEndAfterTheReaderOfTheLogLeftOverMCP(t *testing.T) {

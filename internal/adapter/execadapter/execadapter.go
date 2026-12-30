@@ -69,8 +69,10 @@ func (o OS) RunEnv(
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
+	secrets := strings.NewReplacer()
+
 	if o.live != nil {
-		secrets := secretsOf(cmd.Env)
+		secrets = secretsOf(cmd.Env)
 
 		shownOut, shownErr := o.live.lines(dir, secrets), o.live.lines(dir, secrets)
 		defer shownOut.end()
@@ -81,7 +83,7 @@ func (o OS) RunEnv(
 	}
 
 	err := cmd.Run()
-	res := Result{Stdout: stdout.String(), Stderr: stderr.String()}
+	res := Result{Stdout: secrets.Replace(stdout.String()), Stderr: secrets.Replace(stderr.String())}
 
 	var exitErr *exec.ExitError
 	if err != nil {
