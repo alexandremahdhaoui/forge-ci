@@ -18,14 +18,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/factoryadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -73,7 +71,10 @@ func (c *Controller) Poll(ctx context.Context, spec map[string]any) (citypes.Tri
 
 	parts := make([]string, 0, len(watched))
 
-	exclusions := generatedExclusions(c.fs, ".")
+	record, err := factoryadapter.Read(c.fs, ".")
+	if err != nil {
+		return citypes.TriggerOutput{}, err
+	}
 
 	for _, dir := range watched {
 		sha, err := c.git.HeadSHA(ctx, dir)
@@ -81,7 +82,7 @@ func (c *Controller) Poll(ctx context.Context, spec map[string]any) (citypes.Tri
 			return citypes.TriggerOutput{}, fmt.Errorf("watching %s: %w", dir, err)
 		}
 
-		worktree, err := c.git.WorktreeHash(ctx, dir, exclusions[dir]...)
+		worktree, err := c.git.WorktreeHash(ctx, dir, record.WrittenByTheFactory[dir]...)
 		if err != nil {
 			return citypes.TriggerOutput{}, fmt.Errorf("watching %s: %w", dir, err)
 		}
@@ -130,36 +131,4 @@ func watchList(spec map[string]any) ([]string, error) {
 	}
 
 	return dirs, nil
-}
-
-const generatedManifestPath = ".forge/factory-generated.json"
-
-type generatedManifest struct {
-	Version int      `json:"version"`
-	Files   []string `json:"files"`
-}
-
-func generatedExclusions(fs fsadapter.FS, root string) map[string][]string {
-	raw, err := fs.ReadFile(filepath.Join(root, filepath.FromSlash(generatedManifestPath)))
-	if err != nil {
-		return map[string][]string{}
-	}
-
-	var manifest generatedManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return map[string][]string{}
-	}
-
-	exclusions := map[string][]string{}
-
-	for _, file := range manifest.Files {
-		repo, rest, found := strings.Cut(path.Clean(file), "/")
-		if !found || repo == "" || rest == "" || strings.HasPrefix(repo, ".") {
-			continue
-		}
-
-		exclusions[repo] = append(exclusions[repo], rest)
-	}
-
-	return exclusions
 }

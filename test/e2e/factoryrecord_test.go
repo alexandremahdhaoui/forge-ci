@@ -1,0 +1,126 @@
+//go:build e2e
+
+// Copyright 2026 Alexandre Mahdhaoui
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+const factoryYAML = `version: "1"
+name: demo
+
+repos:
+  - name: demo-repo
+    url: git@github.com:x/demo-repo.git
+    languages:
+      - go
+
+dependencies:
+  go:
+    sigs.k8s.io/yaml: v1.6.0
+
+engines:
+  - alias: go
+    engine: forge://factory-lang-go
+`
+
+const goModOfAnOlderVersion = `module example.com/demo
+
+go 1.26
+
+require sigs.k8s.io/yaml v1.5.0
+`
+
+const goSource = `package main
+
+import "sigs.k8s.io/yaml"
+
+func main() {
+	if _, err := yaml.Marshal("a"); err != nil {
+		panic(err)
+	}
+}
+`
+
+func buildTheFactoryOfTheWorkspace(t *testing.T) {
+	t.Helper()
+
+	factory := filepath.Join(filepath.Dir(repoRoot()), "forge-factory")
+	require.DirExists(t, factory, "this test needs the checkout of forge-factory beside forge-ci")
+
+	build := exec.CommandContext(t.Context(), "go", "build", "-ldflags", "-X main.version=test",
+		"-o", binDir, "./cmd/forge-factory", "./cmd/factory-lang-go")
+	build.Dir = factory
+
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
+	buildTheFactoryOfTheWorkspace(t)
+
+	root, statePath := bareWorkspace(t, "true")
+	config := filepath.Join(root, "forge-ci.yaml")
+	repo := filepath.Join(root, "demo-repo")
+
+	forgeFile, err := os.ReadFile(filepath.Join(repo, "forge.yaml"))
+	require.NoError(t, err)
+
+	for name, content := range map[string]string{
+		"forge.yaml": string(forgeFile) + "\nfactory:\n  module: example.com/demo\n  goVersion: \"1.26\"\n",
+		"go.mod":     goModOfAnOlderVersion,
+		"go.sum":     "",
+		"main.go":    goSource,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(content), 0o600))
+	}
+
+	mustRun(t, repo, "git", "add", ".")
+	mustRun(t, repo, "git", "commit", "-m", "a member with an older version")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "forge-factory.yaml"), []byte(factoryYAML), 0o600))
+
+	mustRun(t, root, "forge-factory", "sync")
+	mustRun(t, root, "forge-factory", "lock", "--offline")
+	mustRun(t, repo, "git", "add", ".gitignore")
+	mustRun(t, repo, "git", "commit", "-m", "the paths that the factory ignores")
+
+	changed := mustRun(t, repo, "git", "status", "--porcelain")
+	require.Contains(t, changed, " M go.mod")
+	require.Contains(t, changed, " M go.sum")
+
+	mustRun(t, root, "forge-ci", "bootstrap", "--config", config)
+	mustRun(t, root, "forge-ci", "apply", "--config", config)
+
+	ids := revisionIDs(t, statePath)
+	require.Len(t, ids, 1)
+	require.NotContains(t, ids[0], "-dirty", mustRun(t, repo, "git", "status", "--porcelain"))
+
+	for _, name := range []string{"go.mod", "go.sum"} {
+		written, err := os.ReadFile(filepath.Join(repo, name))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), append(written, "\n// a person\n"...), 0o600))
+
+		out, _ := run(t, root, "forge-ci", "apply", "--config", config)
+		require.Contains(t, out, "-dirty", "a change of a person in %s stays visible", name)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), written, 0o600))
+	}
+}

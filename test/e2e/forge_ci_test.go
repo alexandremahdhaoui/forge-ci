@@ -18,7 +18,9 @@ package e2e_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -529,13 +531,16 @@ func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	config := filepath.Join(root, "forge-ci.yaml")
 	repo := filepath.Join(root, "demo-repo")
 
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte("v1\n"), 0o600))
-	mustRun(t, repo, "git", "add", "generated.file")
-	mustRun(t, repo, "git", "commit", "-m", "track the generated file")
+	generate := func(content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte(content), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "factory-generated.json"), fmt.Appendf(nil,
+			`{"version":1,"files":[{"path":"demo-repo/generated.file","sha256":"%x"}]}`, sha256.Sum256([]byte(content))), 0o600))
+	}
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".forge"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "factory-generated.json"),
-		[]byte(`{"version":1,"files":["demo-repo/generated.file"]}`), 0o600))
+	generate("v1\n")
+	mustRun(t, repo, "git", "add", "generated.file")
+	mustRun(t, repo, "git", "commit", "-m", "track the generated file")
 
 	mustRun(t, root, "forge-ci", "bootstrap", "--config", config)
 	mustRun(t, root, "forge-ci", "apply", "--config", config)
@@ -544,7 +549,7 @@ func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	require.Len(t, ids, 1)
 	require.NotContains(t, ids[0], "-dirty")
 
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte("v2\n"), 0o600))
+	generate("v2\n")
 	mustRun(t, root, "forge-ci", "apply", "--config", config)
 
 	after := revisionIDs(t, statePath)

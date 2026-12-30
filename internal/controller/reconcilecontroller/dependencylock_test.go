@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,7 +68,10 @@ func TestAPassingSubstageRecordsEveryDependencyLockTheManifestNames(t *testing.T
 	root := aRootWithALockManifest(t, manifestLocking(hashOf(lockfile)), lockfile)
 	f := newFakeEngines(t)
 
-	report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), lockingPipeline(), root, plain)
+	git := gitAt(t, "abc")
+	git.EXPECT().WorktreeHash(mock.Anything, filepath.Join(root, "golden-rust"), "Cargo.lock").Return("", nil).Once()
+
+	report, err := reconcile(t, f.caller(), git, clock()).Apply(context.Background(), lockingPipeline(), root, plain)
 	require.NoError(t, err)
 
 	var record map[string]string
@@ -103,7 +107,8 @@ func TestAManifestThatIsNotJSONIsReportedAsAnUnreadableLockManifest(t *testing.T
 	f := newFakeEngines(t)
 
 	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), lockingPipeline(), root, plain)
-	require.ErrorContains(t, err, "recording the closure it was proven with: reading the lock manifest")
+	require.ErrorContains(t, err, "reading the record .forge/dependency-locks.json of forge-factory")
+	require.Empty(t, f.runInputs, "nothing runs before the record can be read")
 }
 
 func TestAManifestNamingALockfileThatIsNotThereIsReportedNamingTheLockfile(t *testing.T) {

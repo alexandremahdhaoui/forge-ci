@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/factoryadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
@@ -501,40 +502,6 @@ func nilWhenEmpty(m map[string]string) map[string]string {
 
 const KindDependencyLock = "dependency-lock"
 
-const lockManifestPath = ".forge/dependency-locks.json"
-
-const generatedManifestPath = ".forge/factory-generated.json"
-
-type generatedManifest struct {
-	Version int      `json:"version"`
-	Files   []string `json:"files"`
-}
-
-func generatedExclusions(fs fsadapter.FS, root string) map[string][]string {
-	raw, err := fs.ReadFile(filepath.Join(root, filepath.FromSlash(generatedManifestPath)))
-	if err != nil {
-		return map[string][]string{}
-	}
-
-	var manifest generatedManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return map[string][]string{}
-	}
-
-	exclusions := map[string][]string{}
-
-	for _, file := range manifest.Files {
-		repo, rest, found := strings.Cut(path.Clean(file), "/")
-		if !found || repo == "" || rest == "" || strings.HasPrefix(repo, ".") {
-			continue
-		}
-
-		exclusions[repo] = append(exclusions[repo], rest)
-	}
-
-	return exclusions
-}
-
 type lockManifest struct {
 	Version int `json:"version"`
 	Locks   []struct {
@@ -555,7 +522,7 @@ func (c *Controller) dependencyLocks(index engineIndex, revision, root string) (
 		return nil, nil
 	}
 
-	manifestPath := filepath.Join(root, filepath.FromSlash(lockManifestPath))
+	manifestPath := filepath.Join(root, filepath.FromSlash(factoryadapter.LocksPath))
 
 	exists, err := c.fs.Exists(manifestPath)
 	if err != nil {
@@ -1055,7 +1022,10 @@ func (c *Controller) resolveRevision(
 
 	worktrees := map[string]string{}
 
-	exclusions := generatedExclusions(c.fs, root)
+	record, err := factoryadapter.Read(c.fs, root)
+	if err != nil {
+		return citypes.Revision{}, err
+	}
 
 	for _, repo := range p.Repos {
 		dir := filepath.Join(root, repo.Name)
@@ -1065,7 +1035,7 @@ func (c *Controller) resolveRevision(
 			return citypes.Revision{}, fmt.Errorf("resolving the revision of %s: %w", repo.Name, err)
 		}
 
-		worktree, err := c.git.WorktreeHash(ctx, dir, exclusions[repo.Name]...)
+		worktree, err := c.git.WorktreeHash(ctx, dir, record.WrittenByTheFactory[repo.Name]...)
 		if err != nil {
 			return citypes.Revision{}, fmt.Errorf("resolving the revision of %s: %w", repo.Name, err)
 		}
