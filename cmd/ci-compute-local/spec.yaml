@@ -60,7 +60,7 @@ notes: 'A failing target is **not** an error. It returns `status: failed`. An er
 
   The log shows each line of a target at once, also of a green target. The name
 
-  of the repository stands in front of the line, for example `golden-rust | `.
+  of the repository stands in front of the line, for example `my-repo | `.
 
   The log and the run record hide the value of each environment variable whose
 

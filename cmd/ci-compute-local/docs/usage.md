@@ -56,7 +56,7 @@ keeps, from the end; the default is 16384. It is this engine's number,
 declared on the engine, because the record is what this engine answered.
 
 The log shows each line of a target at once, also of a green target. The name
-of the repository stands in front of the line, for example `golden-rust | `.
+of the repository stands in front of the line, for example `my-repo | `.
 The log and the run record hide the value of each environment variable whose
 name ends with `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. A value with fewer than
 8 characters stays visible. The base64 form of a value is hidden too, but not
