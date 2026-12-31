@@ -151,20 +151,6 @@ func TestARecordThatNamesAnotherStageOrRevisionOrAChangedLockIsRefusedAndNothing
 	}
 }
 
-func TestTheDependencyLocksOfAJobWithoutATokenReachTheStateThroughTheRelease(t *testing.T) {
-	p := pipeline(stage("test", substage("default", []string{"build"})), releaseStage())
-	p.Engines[1].Spec = map[string]any{"path": "/tmp/state", "kinds": []any{"dependency-lock"}}
-	ci := evaluated(t, p)
-
-	test, release := aRootWithALockManifest(t, manifestLocking(hashOf("a 1.2.3\n")), "a 1.2.3\n"), t.TempDir()
-	require.NoError(t, ci.run(test, "test"))
-	require.Zero(t, ci.engines.countedPut("dependency-lock"))
-
-	ci.handsOver(test, release, "test")
-	require.NoError(t, ci.run(release, "release"))
-	require.Contains(t, ci.engines.store["dependency-lock/"+ci.revision+"/"+lockedFile], "a 1.2.3")
-}
-
 func TestAnEngineLearnsWhichStagePublishesAndWhatEachSubstageReads(t *testing.T) {
 	builder := substage("default", []string{"build"})
 	builder.Uses = []string{}

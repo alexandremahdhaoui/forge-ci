@@ -25,21 +25,14 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
 
-// File is one rendered workflow: its name (without extension) and its
-// full content.
 type File struct {
 	Name    string
 	Content string
 }
 
-// RenderAll renders every owned workflow plus the runner, when one is
-// configured. Verbatim content wins over a kind's template.
 func RenderAll(spec Spec) ([]File, error) {
 	spec = spec.withDefaults()
 
-	// A cache keyed by repos hashes the pipeline's repos, and a pipeline
-	// that declares none has nothing to hash: refused rather than rendered
-	// as a key over nothing that every run shares.
 	if len(cachesKeyed(spec, CacheKeyRepos)) > 0 && len(spec.Repos) == 0 {
 		return nil, errors.New("a cache keyed by repos needs the pipeline to declare repos, and it declares none")
 	}
@@ -158,11 +151,6 @@ func renderCommand(spec Spec, w WorkflowSpec) (string, error) {
 	return b.String(), nil
 }
 
-// writeOn renders what starts a command workflow. A cron and a dispatch
-// event both take workflow_dispatch as well, always: a workflow only a
-// schedule or another repo can fire cannot be tested by the person who just
-// changed it, and an untestable workflow is how one of these went eight
-// days without completing a single run.
 func writeOn(b *strings.Builder, on OnSpec) {
 	if on.Cron != "" {
 		fmt.Fprintf(b, "  schedule:\n    - cron: \"%s\"\n  workflow_dispatch: {}\n", on.Cron)
@@ -174,11 +162,6 @@ func writeOn(b *strings.Builder, on OnSpec) {
 		b.WriteString("  workflow_dispatch: {}\n")
 	}
 
-	// A push to the repo the workflow lives on. Nothing dispatches when a
-	// factory's own workspace files change, so its pipeline asks for this or
-	// an edit to the pipeline never runs the pipeline. A push that touched
-	// only the ignored paths never starts the run: the platform's own
-	// filter, blind to what a file is for.
 	if on.Push != nil {
 		b.WriteString("  push:\n")
 		writeList(b, "    ", "branches", on.Push.Branches)
@@ -209,35 +192,19 @@ func writePrelude(b *strings.Builder, spec Spec, secret string, caches bool) {
 	writeToolchain(b, spec, caches)
 }
 
-// The fixed jobs of one phased apply. Every job stands the workspace up on
-// its own and runs `<command> --phase <name>`; the jobs hand each other what
-// they decided through the state repo, and the files the stages built cross
-// between them as Actions artifacts under the directory the compute engine's
-// put keeps them in.
-//
-// There are two fixed jobs and no more. A release is a substage, so the job
-// that publishes is a stage job like any other, named by the pipeline. Every
-// job after the evaluate one is named by the pipeline: one per stage, or one
-// per substage with a promotion job per stage, as the spec's jobs key says.
-// A stage may not take one of these two names.
 const (
 	jobSelfReconcile = "self-reconcile"
 	jobEvaluate      = "evaluate"
 	jobStages        = "stages"
+
+	revisionOfTheRun = "${{ needs." + jobEvaluate + ".outputs.revision }}"
 )
 
-// The two granularities of the stage jobs.
 const (
 	JobsPerStage    = "stage"
 	JobsPerSubstage = "substage"
 )
 
-// The paths a job packs and unpacks are the compute engine's own, read
-// from citypes so the renderer and the local put cannot disagree: every
-// job that runs targets uploads the artifact directory under a name of its
-// own and downloads every name this run has written so far, so a stage
-// reads what the stages before it built - the stage that publishes
-// included - on a runner that built none of it.
 const (
 	artifactDir = citypes.ArtifactDir
 	carriedDir  = citypes.CarriedDir
@@ -245,15 +212,8 @@ const (
 	packList    = citypes.PackList
 )
 
-// job is one rendered job of a phased workflow: its id, the step name a
-// human reads, the flags after `--phase`, what it needs, and whether it
-// carries built files out.
 type job struct {
-	id string
-	// name is the job's title: what a person reads in a list of jobs, where
-	// the platform would otherwise show the identifier. Derived from the
-	// stage and substage names unless the pipeline declares a display name,
-	// which is then used verbatim.
+	id    string
 	name  string
 	step  string
 	flags string
@@ -261,6 +221,7 @@ type job struct {
 
 	uses     []string
 	earlier  []job
+	siblings []job
 	stage    string
 	substage string
 
@@ -269,12 +230,8 @@ type job struct {
 	signs     bool
 	caches    bool
 
-	upload bool
-	// gated says the job runs only on proceed: everything after evaluate.
-	gated bool
-	// capture is the phase whose one-word answer this job publishes as its
-	// `outcome` output: the last `<phase>: <word>` line of the report. The
-	// two fixed jobs set it; a stage job answers nothing a later job reads.
+	upload  bool
+	gated   bool
 	capture string
 }
 
@@ -349,6 +306,10 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 				one.uses = dedupe(append(usedJobs(spec, sub.Uses), siblings...))
 				ofStage = append(ofStage, one)
 			}
+
+			for i, one := range ofStage {
+				ofStage[i].siblings = neededSiblings(ofStage, one)
+			}
 		}
 
 		prev = nil
@@ -375,6 +336,26 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 	}
 
 	return jobs, nil
+}
+
+func neededSiblings(ofStage []job, of job) []job {
+	needed := map[string]bool{}
+	waiting := []job{of}
+
+	for len(waiting) > 0 {
+		next := waiting[0]
+		waiting = waiting[1:]
+
+		for _, one := range ofStage {
+			if slices.Contains(next.needs, one.id) && !needed[one.id] {
+				needed[one.id] = true
+
+				waiting = append(waiting, one)
+			}
+		}
+	}
+
+	return slices.DeleteFunc(slices.Clone(ofStage), func(one job) bool { return !needed[one.id] })
 }
 
 func allowCaches(jobs []job) {
@@ -495,7 +476,15 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 			writePrelude(b, spec, "", j.caches)
 		}
 
-		for _, before := range j.earlier {
+		if j.id == jobEvaluate {
+			writeCommand(b, "Resolve the versions of every member", "forge-factory lock")
+		}
+
+		if j.gated {
+			writeCommand(b, "Go to the revision that this run tests", "forge-factory checkout "+revisionOfTheRun)
+		}
+
+		for _, before := range slices.Concat(j.earlier, j.siblings) {
 			fmt.Fprintf(b, "\n      - name: Bring back the record of %s\n        uses: %s\n        with:\n          name: record-${{ github.run_id }}-%s\n          path: %s\n",
 				before.id, spec.Actions.DownloadArtifact, before.id, recordDirectory(before))
 		}
@@ -528,7 +517,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 
 		command := strings.TrimSpace(w.Command) + " " + j.flags
 		if j.gated {
-			command += " --revision ${{ needs." + jobEvaluate + ".outputs.revision }}"
+			command += " --revision " + revisionOfTheRun
 		}
 
 		switch {
@@ -573,7 +562,7 @@ func writePhasedJobs(b *strings.Builder, spec Spec, w WorkflowSpec, jobs []job) 
 }
 
 func recordDirectory(j job) string {
-	return citypes.RecordDir + "/${{ needs." + jobEvaluate + ".outputs.revision }}/" + j.stage
+	return citypes.RecordDir + "/" + revisionOfTheRun + "/" + j.stage
 }
 
 const (
@@ -638,8 +627,6 @@ func writeMembersRestore(b *strings.Builder, spec Spec) {
 `))
 }
 
-// tarExt is the carried tarball's extension, and tarZ the tar flag that
-// makes it: gzip or nothing, as carry.compression says.
 func tarExt(spec Spec) string {
 	if spec.Carry.Compression == CompressionNone {
 		return ".tar"
@@ -807,8 +794,6 @@ func neededOutcomes(needs []string) string {
 	return strings.Join(outcomes, " ")
 }
 
-// renderFanOut tells every consumer about a new tag through a
-// repository_dispatch.
 func renderFanOut(spec Spec, w WorkflowSpec) string {
 	var b strings.Builder
 
@@ -851,24 +836,6 @@ jobs:
 	return b.String()
 }
 
-// renderRelease is fully generic: tag one commit and publish a release,
-// idempotently, with the workflow's own token.
-//
-// It runs the toolchain rather than a CLI the runner happens to ship. Both
-// halves are separately idempotent and a tag that already points elsewhere
-// is refused, which is a rule with a test in releasecontroller rather than a
-// shell `if` in generated YAML that nothing can reach.
-//
-// Its prelude is the command job's, verbatim through the same three
-// helpers: the container when the factory names one, the toolchain install
-// otherwise, and the workspace checkout either way.
-//
-// The workspace is not optional here even though this job only writes one
-// tag. A toolchain script does `cd <member> && go install`, so it needs the
-// members on disk; a lone actions/checkout of this repo makes that step die
-// on a directory that does not exist, which is the failure this whole
-// mechanism was built to delete. Sharing the prelude is what stops the two
-// jobs drifting into one that works and one that does not.
 func renderRelease(spec Spec, w WorkflowSpec) string {
 	var b strings.Builder
 
@@ -904,10 +871,6 @@ permissions:
 	return b.String()
 }
 
-// renderRunner is the run tool's dispatch target: it builds the same
-// workspace as every command workflow and executes the dispatched target
-// script at the workspace root. The run name echoes the marker, which is
-// what the run tool correlates on.
 func renderRunner(spec Spec) string {
 	var b strings.Builder
 
@@ -947,8 +910,6 @@ permissions:
 	return b.String()
 }
 
-// writeSetup renders the spec's setup actions. The instance names its
-// own toolchain actions here; forge-ci renders whatever it is handed.
 func writeSetup(b *strings.Builder, spec Spec) {
 	for i, step := range spec.Setup {
 		if i > 0 {
@@ -976,28 +937,6 @@ func writeSetup(b *strings.Builder, spec Spec) {
 	}
 }
 
-// writeWorkspaceCheckout renders the two things a runner needs before it has
-// a toolchain: credentials for private members, then the instance's own seed
-// command. The seed is verbatim, because forge-ci names no toolchain and no
-// bootstrap verb.
-//
-// This rendered five hand-written lines once. They cloned the factory, ran
-// its place script from the directory above it, cloned the repo a second
-// time, and passed relative paths across two directory levels. Two of those
-// lines carried bugs and every scheduled run failed for a week. The seed
-// command already stands a workspace up in one call, so the reimplementation
-// is gone rather than repaired.
-// writeWorkspaceCheckout stands the workspace up around this repo.
-//
-// The insteadOf line is written only when there is a secret to write into
-// it. A workflow that named none used to render `${{ secrets. }}`, which
-// Actions expands to nothing: the rewrite then maps every ssh remote to an
-// unauthenticated https one and the clone of the first private member fails
-// on a credential that was never there. ParseSpec refuses that config, and
-// this refuses to render it either way, because a half-written credential
-// line is worse than an absent one.
-// actionAt is one of a cache action's entry points: the pinned action with
-// "restore" is the same pin under its restore path.
 func actionAt(action, entry string) string {
 	if i := strings.LastIndex(action, "@"); i >= 0 {
 		return action[:i] + "/" + entry + action[i:]
@@ -1006,18 +945,10 @@ func actionAt(action, entry string) string {
 	return action + "/" + entry
 }
 
-// display is a cache's name as a person reads it in a step title.
 func display(name string) string {
 	return strings.ReplaceAll(name, "-", " ")
 }
 
-// writeContentCachesRestore brings back every content-keyed cache a
-// previous run saved, before the bootstrap, so it reuses what an earlier
-// run installed instead of downloading it again. The restore key is a
-// prefix: the newest saved cache for this OS wins whatever it holds, which
-// is right for a store that converges on its own - an entry that no longer
-// matches its description is rebuilt and a missing one installs - so a
-// stale cache costs one rebuild, never a lie.
 func writeContentCachesRestore(b *strings.Builder, spec Spec) {
 	for _, cache := range cachesKeyed(spec, CacheKeyContent) {
 		fmt.Fprintf(b, `
@@ -1034,18 +965,6 @@ func writeContentCachesRestore(b *strings.Builder, spec Spec) {
 	}
 }
 
-// writeContentCachesSave saves every content-keyed cache under a key
-// derived from its own content, and only when this job's copy is not the
-// one the restore already found. It runs whatever the pipeline concluded:
-// the store a red run installed is just as reusable as a green one's.
-//
-// The condition is the whole point. A save whose key already exists is
-// rejected by the cache service, but only AFTER the action has archived the
-// path to find that out - half a gigabyte of tar and zstd, measured at 60 to
-// 70 seconds, in every job of every run, to upload nothing. Comparing the
-// content key with the key the restore matched skips the archive as well as
-// the upload, and a job that did install something still saves, because its
-// key no longer matches what it started from.
 func writeContentCachesSave(b *strings.Builder, spec Spec) {
 	for _, cache := range cachesKeyed(spec, CacheKeyContent) {
 		first := cache.Paths[0]
@@ -1070,8 +989,6 @@ func writeContentCachesSave(b *strings.Builder, spec Spec) {
 	}
 }
 
-// pathList renders a cache's paths as the action's path input: one path
-// inline, several as a block.
 func pathList(paths []string) string {
 	if len(paths) == 1 {
 		return paths[0]
@@ -1088,8 +1005,6 @@ func pathList(paths []string) string {
 	return b.String()
 }
 
-// cachesKeyed is the spec's caches with one key kind, in the order
-// declared.
 func cachesKeyed(spec Spec, key string) []CacheSpec {
 	if spec.Caches == nil {
 		return nil
@@ -1124,13 +1039,6 @@ func writeWorkspaceCheckout(b *strings.Builder, spec Spec, secret string) {
 	writeIndented(b, spec.Workspace.BootstrapCommand)
 }
 
-// writeRunsOn opens the jobs block and names where the job executes.
-//
-// A container image supplies the toolchain, so the install step disappears
-// with it - but not the checkout: a container carries tools and not a
-// workspace, and the members still have to be cloned. Only the two jobs that
-// build a workspace take one; a fan-out only curls a dispatch, so it is
-// content with whatever the runner ships.
 func writeRunsOn(b *strings.Builder, spec Spec, job string) {
 	fmt.Fprintf(b, "\njobs:\n  %s:\n    runs-on: %s\n", job, spec.RunsOn)
 
@@ -1138,14 +1046,6 @@ func writeRunsOn(b *strings.Builder, spec Spec, job string) {
 	b.WriteString("    steps:\n")
 }
 
-// writeToolchain renders the instance's verbatim toolchain script, with the
-// repos-keyed caches restored before it and saved after it.
-// forge-ci names no toolchain; the words are the spec's.
-//
-// No script means the job's container already carries the toolchain, and the
-// step goes rather than being emitted empty: a `run: |` with nothing under it
-// is not valid YAML. A repos-keyed cache still renders around the place the
-// script would be.
 func writeToolchain(b *strings.Builder, spec Spec, allowed bool) {
 	var caches []CacheSpec
 	if allowed {
@@ -1169,18 +1069,6 @@ func writeToolchain(b *strings.Builder, spec Spec, allowed bool) {
 	}
 }
 
-// writeReposCacheRestore brings back what an earlier job of the same
-// checkout saved. The key is the HEAD of every repo the pipeline declares,
-// hashed after the checkout, and it is exact: a toolchain built from the
-// members is a function of their shas, so a different set rebuilds and a
-// prefix match would hand a job the toolchain of some other commit. The
-// script still runs on a hit - it is the instance's own words and this
-// engine cannot split it - and finds its work already done.
-//
-// The repos are the ones the pipeline declares, handed in at declare time,
-// so every job of a run computes one key: a hash over every directory under
-// the root would move whenever a stage wrote into a repo the revision does
-// not cover, and the jobs after it would each save a copy.
 func writeReposCacheRestore(b *strings.Builder, spec Spec, cache CacheSpec) {
 	names := make([]string, 0, len(spec.Repos))
 	for _, r := range spec.Repos {
@@ -1208,9 +1096,6 @@ func writeReposCacheRestore(b *strings.Builder, spec Spec, cache CacheSpec) {
 	fmt.Fprintf(b, "          key: %s-${{ runner.os }}-${{ steps.%s-key.outputs.key }}\n", cache.Name, cache.Name)
 }
 
-// writeReposCacheSave keeps what the script installed, only on a miss: a
-// hit already holds these bytes under this key, and archiving them again
-// costs the tar for nothing.
 func writeReposCacheSave(b *strings.Builder, spec Spec, cache CacheSpec) {
 	fmt.Fprintf(b, `
       - name: Save the %s
@@ -1227,8 +1112,11 @@ func writeReposCacheSave(b *strings.Builder, spec Spec, cache CacheSpec) {
 	fmt.Fprintf(b, "          key: %s-${{ runner.os }}-${{ steps.%s-key.outputs.key }}\n", cache.Name, cache.Name)
 }
 
-// writeIndented writes a command block at run-block indentation, one
-// line at a time, keeping internal blank lines.
+func writeCommand(b *strings.Builder, step, command string) {
+	fmt.Fprintf(b, "\n      - name: %s\n        run: |\n", step)
+	writeIndented(b, command)
+}
+
 func writeIndented(b *strings.Builder, command string) {
 	for _, line := range strings.Split(strings.TrimRight(command, "\n"), "\n") {
 		if line == "" {

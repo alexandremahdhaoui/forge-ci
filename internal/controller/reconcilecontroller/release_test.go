@@ -230,4 +230,6 @@ func TestIdenticalBytesConvergeOnThePreviousRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, third.Skipped, "it proceeds under the recorded number and converges")
 	require.Equal(t, "v0.1.10", third.Version)
+	require.True(t, third.NothingNew, "the runs of this revision still count")
+	require.Len(t, f.published, 1)
 }

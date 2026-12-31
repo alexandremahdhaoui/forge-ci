@@ -32,10 +32,7 @@ import (
 const lockedFile = "golden-rust/Cargo.lock"
 
 func lockingPipeline() config.Pipeline {
-	p := pipeline(stage("build", substage("default", []string{"build"})))
-	p.Engines[1].Spec = map[string]any{"path": "/tmp/state", "kinds": []any{"dependency-lock"}}
-
-	return p
+	return pipeline(stage("build", substage("default", []string{"build"})))
 }
 
 func hashOf(content string) string {
@@ -93,7 +90,7 @@ func TestALockfileThatChangedSinceTheLockIsRefusedNamingItAndBothHashes(t *testi
 	require.Zero(t, f.countedPut("dependency-lock"))
 }
 
-func TestAStateDeclaringTheLockKindWithNoManifestRecordsNoLock(t *testing.T) {
+func TestAWorkspaceWithoutLockFilesRecordsNoLock(t *testing.T) {
 	f := newFakeEngines(t)
 
 	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).
@@ -118,4 +115,63 @@ func TestAManifestNamingALockfileThatIsNotThereIsReportedNamingTheLockfile(t *te
 	_, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), lockingPipeline(), root, plain)
 	require.ErrorContains(t, err, "recording dependency lock "+lockedFile)
 	require.Zero(t, f.countedPut("dependency-lock"))
+}
+
+func TestAPassingRunDoesNotCountForOtherVersionsOfALibrary(t *testing.T) {
+	f := newFakeEngines(t)
+	p := lockingPipeline()
+
+	apply := func(lockfile string) string {
+		root := aRootWithALockManifest(t, manifestLocking(hashOf(lockfile)), lockfile)
+		git := gitAt(t, "abc")
+		git.EXPECT().WorktreeHash(mock.Anything, filepath.Join(root, "golden-rust"), "Cargo.lock").Return("", nil).Once()
+
+		report, err := reconcile(t, f.caller(), git, clock()).Apply(context.Background(), p, root, plain)
+		require.NoError(t, err)
+		require.Empty(t, report.Revision.Dirty)
+
+		return report.Revision.ID
+	}
+
+	first := apply("some-crate 1.2.3\n")
+	require.Equal(t, first, apply("some-crate 1.2.3\n"))
+	require.Len(t, f.runInputs, 1, "the same versions reuse the passing run")
+
+	require.NotEqual(t, first, apply("some-crate 1.2.4\n"))
+	require.Len(t, f.runInputs, 2)
+}
+
+func TestTheStateHoldsTheOriginOfALockFileBesideItsContent(t *testing.T) {
+	const lockfile = "some-crate 1.2.3\n"
+
+	for name, one := range map[string]struct {
+		manifest string
+		want     map[string]string
+	}{
+		"nobody knows who wrote it": {
+			manifest: fmt.Sprintf(`{"version":1,"locks":[{"path":%q}]}`, lockedFile),
+			want:     map[string]string{"path": lockedFile, "lockfile": lockfile},
+		},
+		"the factory wrote it over a content that git lost": {
+			manifest: fmt.Sprintf(`{"version":1,"locks":[{"path":%q,"sha256":%q,"gitSha256":%q}]}`, lockedFile, hashOf(lockfile), hashOf("lost")),
+			want: map[string]string{
+				"path": lockedFile, "lockfile": lockfile, "sha256": hashOf(lockfile), "gitSha256": hashOf("lost"),
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := aRootWithALockManifest(t, one.manifest, lockfile)
+			f := newFakeEngines(t)
+
+			report, err := reconcile(t, f.caller(), gitAt(t, "abc"), clock()).Apply(context.Background(), lockingPipeline(), root, plain)
+			require.NoError(t, err)
+			require.Equal(t, []string{"golden-rust"}, report.Revision.Dirty)
+
+			var record map[string]string
+			require.NoError(t, json.Unmarshal([]byte(f.store["dependency-lock/"+report.Revision.ID+"/"+lockedFile]), &record))
+
+			one.want["revision"] = report.Revision.ID
+			require.Equal(t, one.want, record)
+		})
+	}
 }

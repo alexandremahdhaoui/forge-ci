@@ -228,6 +228,17 @@ func TestASubstageNeedRendersAsAnEdgeBetweenItsJobs(t *testing.T) {
 	first := ci[strings.Index(ci, "  release-artifacts:"):strings.Index(ci, "  release-container:")]
 	assert.NotContains(t, first, "pattern: built-")
 	assert.Equal(t, 2, strings.Count(ci, "pattern: built-"))
+
+	for id, records := range map[string][]string{
+		"release-artifacts": {}, "release-container": {"release-artifacts"}, "release-revision": {"release-artifacts", "release-container"},
+	} {
+		text := jobsOf(t, spec)[id].text
+		assert.Equal(t, len(records), strings.Count(text, "- name: Bring back the record of "), id)
+
+		for _, record := range records {
+			assert.Contains(t, text, "name: record-${{ github.run_id }}-"+record+"\n", id)
+		}
+	}
 }
 
 func TestPhasesWithoutStageNamesRenderOneStagesJob(t *testing.T) {

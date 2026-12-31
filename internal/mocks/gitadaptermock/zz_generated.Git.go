@@ -407,6 +407,144 @@ func (_c *MockGit_Commit_Call) RunAndReturn(run func(ctx context.Context, dir st
 	return _c
 }
 
+// CommitsSince provides a mock function for the type MockGit
+func (_mock *MockGit) CommitsSince(ctx context.Context, dir string, sha string) (int, error) {
+	ret := _mock.Called(ctx, dir, sha)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CommitsSince")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (int, error)); ok {
+		return returnFunc(ctx, dir, sha)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) int); ok {
+		r0 = returnFunc(ctx, dir, sha)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = returnFunc(ctx, dir, sha)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockGit_CommitsSince_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitsSince'
+type MockGit_CommitsSince_Call struct {
+	*mock.Call
+}
+
+// CommitsSince is a helper method to define mock.On call
+//   - ctx context.Context
+//   - dir string
+//   - sha string
+func (_e *MockGit_Expecter) CommitsSince(ctx any, dir any, sha any) *MockGit_CommitsSince_Call {
+	return &MockGit_CommitsSince_Call{Call: _e.mock.On("CommitsSince", ctx, dir, sha)}
+}
+
+func (_c *MockGit_CommitsSince_Call) Run(run func(ctx context.Context, dir string, sha string)) *MockGit_CommitsSince_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockGit_CommitsSince_Call) Return(n int, err error) *MockGit_CommitsSince_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockGit_CommitsSince_Call) RunAndReturn(run func(ctx context.Context, dir string, sha string) (int, error)) *MockGit_CommitsSince_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Committer provides a mock function for the type MockGit
+func (_mock *MockGit) Committer(ctx context.Context, dir string) (string, error) {
+	ret := _mock.Called(ctx, dir)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Committer")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, error)); ok {
+		return returnFunc(ctx, dir)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
+		r0 = returnFunc(ctx, dir)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, dir)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockGit_Committer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Committer'
+type MockGit_Committer_Call struct {
+	*mock.Call
+}
+
+// Committer is a helper method to define mock.On call
+//   - ctx context.Context
+//   - dir string
+func (_e *MockGit_Expecter) Committer(ctx any, dir any) *MockGit_Committer_Call {
+	return &MockGit_Committer_Call{Call: _e.mock.On("Committer", ctx, dir)}
+}
+
+func (_c *MockGit_Committer_Call) Run(run func(ctx context.Context, dir string)) *MockGit_Committer_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockGit_Committer_Call) Return(s string, err error) *MockGit_Committer_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockGit_Committer_Call) RunAndReturn(run func(ctx context.Context, dir string) (string, error)) *MockGit_Committer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // HasRemote provides a mock function for the type MockGit
 func (_mock *MockGit) HasRemote(ctx context.Context, dir string) (bool, error) {
 	ret := _mock.Called(ctx, dir)
@@ -792,8 +930,16 @@ func (_c *MockGit_LFSInstall_Call) RunAndReturn(run func(ctx context.Context, di
 }
 
 // LatestTag provides a mock function for the type MockGit
-func (_mock *MockGit) LatestTag(ctx context.Context, dir string, prefix string) (string, error) {
-	ret := _mock.Called(ctx, dir, prefix)
+func (_mock *MockGit) LatestTag(ctx context.Context, dir string, prefix string, without ...string) (string, error) {
+	// string
+	_va := make([]any, len(without))
+	for _i := range without {
+		_va[_i] = without[_i]
+	}
+	var _ca []any
+	_ca = append(_ca, ctx, dir, prefix)
+	_ca = append(_ca, _va...)
+	ret := _mock.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for LatestTag")
@@ -801,16 +947,16 @@ func (_mock *MockGit) LatestTag(ctx context.Context, dir string, prefix string) 
 
 	var r0 string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (string, error)); ok {
-		return returnFunc(ctx, dir, prefix)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, ...string) (string, error)); ok {
+		return returnFunc(ctx, dir, prefix, without...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) string); ok {
-		r0 = returnFunc(ctx, dir, prefix)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, ...string) string); ok {
+		r0 = returnFunc(ctx, dir, prefix, without...)
 	} else {
 		r0 = ret.Get(0).(string)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = returnFunc(ctx, dir, prefix)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, ...string) error); ok {
+		r1 = returnFunc(ctx, dir, prefix, without...)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -826,11 +972,13 @@ type MockGit_LatestTag_Call struct {
 //   - ctx context.Context
 //   - dir string
 //   - prefix string
-func (_e *MockGit_Expecter) LatestTag(ctx any, dir any, prefix any) *MockGit_LatestTag_Call {
-	return &MockGit_LatestTag_Call{Call: _e.mock.On("LatestTag", ctx, dir, prefix)}
+//   - without ...string
+func (_e *MockGit_Expecter) LatestTag(ctx any, dir any, prefix any, without ...any) *MockGit_LatestTag_Call {
+	return &MockGit_LatestTag_Call{Call: _e.mock.On("LatestTag",
+		append([]any{ctx, dir, prefix}, without...)...)}
 }
 
-func (_c *MockGit_LatestTag_Call) Run(run func(ctx context.Context, dir string, prefix string)) *MockGit_LatestTag_Call {
+func (_c *MockGit_LatestTag_Call) Run(run func(ctx context.Context, dir string, prefix string, without ...string)) *MockGit_LatestTag_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -844,10 +992,19 @@ func (_c *MockGit_LatestTag_Call) Run(run func(ctx context.Context, dir string, 
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
+		var arg3 []string
+		variadicArgs := make([]string, len(args)-3)
+		for i, a := range args[3:] {
+			if a != nil {
+				variadicArgs[i] = a.(string)
+			}
+		}
+		arg3 = variadicArgs
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3...,
 		)
 	})
 	return _c
@@ -858,7 +1015,7 @@ func (_c *MockGit_LatestTag_Call) Return(s string, err error) *MockGit_LatestTag
 	return _c
 }
 
-func (_c *MockGit_LatestTag_Call) RunAndReturn(run func(ctx context.Context, dir string, prefix string) (string, error)) *MockGit_LatestTag_Call {
+func (_c *MockGit_LatestTag_Call) RunAndReturn(run func(ctx context.Context, dir string, prefix string, without ...string) (string, error)) *MockGit_LatestTag_Call {
 	_c.Call.Return(run)
 	return _c
 }

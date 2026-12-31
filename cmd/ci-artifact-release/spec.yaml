@@ -39,6 +39,17 @@ notes: 'A dirty revision is refused. It was never proven, so releasing it publis
   what a consumer already pinned.
 
 
+  A public release never gets another file. When the release exists, the engine
+
+  compares the digest of each program with the file of the same name in the release.
+
+  When a digest differs, the engine publishes nothing and names each file with both
+
+  digests. The log names each file that this run built and that the release does not
+
+  hold.
+
+
   What uploads: every binary the runs built for a platform, read from the fields
 
   its record carries - the engine that built it said which OS and architecture,

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -25,6 +26,8 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
+
+var errPublicImage = errors.New("one version is one image, and a public version never changes, so nothing was pushed")
 
 func NewHandlers() Handlers {
 	ctrl := containercontroller.New()
@@ -92,6 +95,10 @@ func publish(
 
 	out := citypes.ArtifactOutput{Tagged: []string{}}
 
+	if err := refuseToChangeAPublicImage(ctx, registry, plan); err != nil {
+		return out, fmt.Errorf("publishing %s: %w", plan.Image, err)
+	}
+
 	for _, path := range plan.Layouts {
 		log.Printf("publishing %s as %v", path, plan.Tags)
 
@@ -105,6 +112,31 @@ func publish(
 	out.Tagged = plan.Tags
 
 	return out, nil
+}
+
+func refuseToChangeAPublicImage(ctx context.Context, registry containeradapter.Registry, plan containercontroller.Plan) error {
+	version := plan.Tags[0]
+
+	held, err := registry.Held(ctx, version)
+	if err != nil {
+		return err
+	}
+
+	for _, path := range plan.Layouts {
+		built, err := containeradapter.DigestOf(path, plan.Labels)
+		if err != nil {
+			return err
+		}
+
+		if held != "" && held != built {
+			return fmt.Errorf("%w. %s has the digest %s, and the image at %s has the digest %s",
+				errPublicImage, version, held, path, built)
+		}
+
+		held = built
+	}
+
+	return nil
 }
 
 func toArtifacts(in []ForgeArtifact) ([]forge.Artifact, error) {

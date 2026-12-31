@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -26,6 +27,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 )
@@ -34,6 +36,7 @@ var ErrEmptyLayout = errors.New("the image layout holds no manifest")
 
 type Registry interface {
 	Push(ctx context.Context, path string, refs []string, labels map[string]string) error
+	Held(ctx context.Context, tag string) (string, error)
 }
 
 type Remote struct {
@@ -54,22 +57,40 @@ func (r *Remote) options(ctx context.Context) []remote.Option {
 	}
 }
 
-func (r *Remote) Push(ctx context.Context, path string, refs []string, labels map[string]string) error {
+func labelledIndex(path string, labels map[string]string) (v1.ImageIndex, error) {
 	idx, err := layout.ImageIndexFromPath(path)
 	if err != nil {
-		return fmt.Errorf("reading the image layout at %s: %w", path, err)
+		return nil, fmt.Errorf("reading the image layout at %s: %w", path, err)
 	}
 
 	manifest, err := idx.IndexManifest()
 	if err != nil {
-		return fmt.Errorf("reading the index at %s: %w", path, err)
+		return nil, fmt.Errorf("reading the index at %s: %w", path, err)
 	}
 
 	if len(manifest.Manifests) == 0 {
-		return fmt.Errorf("%w: %s", ErrEmptyLayout, path)
+		return nil, fmt.Errorf("%w: %s", ErrEmptyLayout, path)
 	}
 
-	labelled, err := label(idx, labels)
+	return label(idx, labels)
+}
+
+func DigestOf(path string, labels map[string]string) (string, error) {
+	labelled, err := labelledIndex(path, labels)
+	if err != nil {
+		return "", err
+	}
+
+	digest, err := labelled.Digest()
+	if err != nil {
+		return "", fmt.Errorf("reading the digest of %s: %w", path, err)
+	}
+
+	return digest.String(), nil
+}
+
+func (r *Remote) Push(ctx context.Context, path string, refs []string, labels map[string]string) error {
+	labelled, err := labelledIndex(path, labels)
 	if err != nil {
 		return err
 	}
@@ -100,6 +121,21 @@ func (r *Remote) Digest(ctx context.Context, tag string) (string, error) {
 	}
 
 	return descriptor.Digest.String(), nil
+}
+
+func (r *Remote) Held(ctx context.Context, tag string) (string, error) {
+	digest, err := r.Digest(ctx, tag)
+
+	var answer *transport.Error
+	if !errors.As(err, &answer) {
+		return digest, err
+	}
+
+	if answer.StatusCode == http.StatusNotFound {
+		return "", nil
+	}
+
+	return "", fmt.Errorf("the registry answered with the status %d, and only the status 404 says that the tag is free: %w", answer.StatusCode, err)
 }
 
 func label(idx v1.ImageIndex, labels map[string]string) (v1.ImageIndex, error) {

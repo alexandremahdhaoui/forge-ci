@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
@@ -38,6 +39,8 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
+
+var errPublicRelease = errors.New("a public version never changes, and these files differ from the files of the release")
 
 func NewHandlers() Handlers {
 	ctrl := artifactcontroller.New()
@@ -224,6 +227,12 @@ func publish(
 		return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
 	}
 
+	if found {
+		if err := refuseToChangeAPublicRelease(root, existing, plan.Uploads, in.Spec); err != nil {
+			return out, fmt.Errorf("releasing %s: %w", plan.Version, err)
+		}
+	}
+
 	if len(plan.Tags) > 0 && len(pending) == 0 && found {
 		out.URL = existing.HTMLURL
 		out.Reason = plan.Version + " is already released; converged"
@@ -310,6 +319,53 @@ func publish(
 	out.URL = release.HTMLURL
 
 	return out, nil
+}
+
+func refuseToChangeAPublicRelease(
+	root string, public githubadapter.Release, uploads []artifactcontroller.Upload, spec map[string]any,
+) error {
+	held := map[string]string{}
+	for _, asset := range public.Assets {
+		held[asset.Name] = strings.TrimPrefix(asset.Digest, "sha256:")
+	}
+
+	uploads, err := expandAssets(root, uploads, spec)
+	if err != nil {
+		return err
+	}
+
+	var alsoPublic []artifactcontroller.Upload
+
+	for _, upload := range uploads {
+		switch digest, isPublic := held[upload.Asset]; {
+		case !isPublic:
+			log.Printf("the public release %s does not hold the file %s that this run built, and a public version never changes, so this file stays out",
+				public.TagName, upload.Asset)
+		case digest == "":
+			log.Printf("GitHub names no digest for the file %s of the release %s, so nothing compares this file", upload.Asset, public.TagName)
+		default:
+			alsoPublic = append(alsoPublic, upload)
+		}
+	}
+
+	_, built, err := measure(root, alsoPublic)
+	if err != nil {
+		return err
+	}
+
+	var changed []string
+
+	for _, file := range built {
+		if file.Digest != held[file.Asset] {
+			changed = append(changed, fmt.Sprintf("%s: the release holds the digest %s, this run built %s", file.Asset, held[file.Asset], file.Digest))
+		}
+	}
+
+	if len(changed) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w:\n  %s", errPublicRelease, strings.Join(changed, "\n  "))
 }
 
 func expandAssets(root string, uploads []artifactcontroller.Upload, spec map[string]any) ([]artifactcontroller.Upload, error) {

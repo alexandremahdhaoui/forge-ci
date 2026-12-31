@@ -35,12 +35,12 @@ func (c *Controller) Bootstrap(
 		return Report{Actions: actions, Planned: true}, nil
 	}
 
-	revision, err := c.resolveRevision(ctx, p, root)
+	revision, _, err := c.resolveRevision(ctx, p, root)
 	if err != nil {
 		return Report{}, err
 	}
 
-	if err := c.mint(ctx, index, revision); err != nil {
+	if err := c.mint(ctx, index, root, revision); err != nil {
 		return Report{}, err
 	}
 
@@ -50,7 +50,7 @@ func (c *Controller) Bootstrap(
 func (c *Controller) Status(ctx context.Context, p config.Pipeline, root string) (Report, error) {
 	index := newIndex(p, root)
 
-	revision, err := c.resolveRevision(ctx, p, root)
+	revision, _, err := c.resolveRevision(ctx, p, root)
 	if err != nil {
 		return Report{}, err
 	}
@@ -67,20 +67,20 @@ func (c *Controller) Status(ctx context.Context, p config.Pipeline, root string)
 			}
 
 			if run == nil {
-				run = &citypes.Run{
+				run = &recordedRun{Run: citypes.Run{
 					Revision: revision.ID,
 					Stage:    stage.Name,
 					Substage: sub.Name,
 					Engine:   sub.Engine,
 					Status:   citypes.StatusPending,
-				}
+				}}
 			}
 
-			if run.Status != citypes.StatusPassed || !allGatesPassed(*run) {
+			if !run.passed() {
 				stageReport.Advance = false
 			}
 
-			stageReport.Runs = append(stageReport.Runs, *run)
+			stageReport.Runs = append(stageReport.Runs, run.Run)
 		}
 
 		if stageReport.Advance {

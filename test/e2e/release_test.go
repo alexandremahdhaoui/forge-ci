@@ -26,7 +26,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,12 +43,59 @@ type releaseFake struct {
 
 	drafts map[int64]fakeDraft
 	assets map[string][]byte
+	files  []fakeFile
 	nextID int64
+
+	fault atomic.Pointer[fault]
+}
+
+type fault struct {
+	request         string
+	onlyLosesAnswer bool
 }
 
 type fakeDraft struct {
 	repo string
 	tag  string
+}
+
+type fakeFile struct {
+	release string
+	name    string
+	data    []byte
+	deleted bool
+}
+
+func (f *releaseFake) filesOf(release string) []map[string]any {
+	held := []map[string]any{}
+
+	for id, file := range f.files {
+		if file.release == release && !file.deleted {
+			sum := sha256.Sum256(file.data)
+			held = append(held, map[string]any{
+				"id": id, "name": file.name, "state": "uploaded", "size": len(file.data), "digest": "sha256:" + hex.EncodeToString(sum[:]),
+			})
+		}
+	}
+
+	return held
+}
+
+func (f *releaseFake) breaks(mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fault := f.fault.Load()
+		if fault == nil || !strings.HasPrefix(r.Method+" "+r.URL.Path, fault.request) {
+			mux.ServeHTTP(w, r)
+
+			return
+		}
+
+		if fault.onlyLosesAnswer {
+			mux.ServeHTTP(httptest.NewRecorder(), r)
+		}
+
+		w.WriteHeader(http.StatusForbidden)
+	})
 }
 
 func newReleaseFake(t *testing.T) *releaseFake {
@@ -55,6 +104,14 @@ func newReleaseFake(t *testing.T) *releaseFake {
 	f := &releaseFake{releases: map[string]string{}, drafts: map[int64]fakeDraft{}, assets: map[string][]byte{}}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /repos/{owner}/{repo}/releases/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		require.NoError(t, err)
+
+		f.files[id].deleted = true
+
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("POST /repos/{owner}/{repo}/releases", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			TagName string `json:"tag_name"`
@@ -72,7 +129,7 @@ func newReleaseFake(t *testing.T) *releaseFake {
 			"id":         f.nextID,
 			"draft":      true,
 			"html_url":   f.server.URL + "/releases/" + in.TagName,
-			"upload_url": f.server.URL + "/uploads{?name,label}",
+			"upload_url": f.server.URL + "/uploads/" + f.drafts[f.nextID].repo + "/" + in.TagName + "{?name,label}",
 		})
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/releases", func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +138,8 @@ func newReleaseFake(t *testing.T) *releaseFake {
 		for id, draft := range f.drafts {
 			if draft.repo == r.PathValue("owner")+"/"+r.PathValue("repo") {
 				drafts = append(drafts, map[string]any{
-					"id": id, "draft": true, "tag_name": draft.tag, "upload_url": f.server.URL + "/uploads{?name,label}",
+					"id": id, "draft": true, "tag_name": draft.tag,
+					"upload_url": f.server.URL + "/uploads/" + draft.repo + "/" + draft.tag + "{?name,label}",
 				})
 			}
 		}
@@ -111,8 +169,16 @@ func newReleaseFake(t *testing.T) *releaseFake {
 			"html_url": f.server.URL + "/releases/" + draft.tag,
 		})
 	})
-	mux.HandleFunc("GET /repos/{owner}/{repo}/releases/tags/{tag}", func(w http.ResponseWriter, r *http.Request) {
-		tag, ok := f.releases[r.PathValue("owner")+"/"+r.PathValue("repo")]
+	mux.HandleFunc("GET /repos/{owner}/{repo}/releases/{idOrTags}/{tag}", func(w http.ResponseWriter, r *http.Request) {
+		if id, err := strconv.ParseInt(r.PathValue("idOrTags"), 10, 64); err == nil {
+			_ = json.NewEncoder(w).Encode(f.filesOf(f.drafts[id].repo + "/" + f.drafts[id].tag))
+
+			return
+		}
+
+		repo := r.PathValue("owner") + "/" + r.PathValue("repo")
+
+		tag, ok := f.releases[repo]
 		if !ok || tag != r.PathValue("tag") {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{}`))
@@ -120,19 +186,27 @@ func newReleaseFake(t *testing.T) *releaseFake {
 			return
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"html_url": f.server.URL + "/releases/" + tag,
+			"tag_name": tag,
+			"assets":   f.filesOf(repo + "/" + tag),
 		})
 	})
-	mux.HandleFunc("POST /uploads", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /uploads/{owner}/{repo}/{tag}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
-		f.assets[r.URL.Query().Get("name")] = data
+
+		name := r.URL.Query().Get("name")
+		f.assets[name] = data
+		f.files = append(f.files, fakeFile{
+			release: r.PathValue("owner") + "/" + r.PathValue("repo") + "/" + r.PathValue("tag"), name: name, data: data,
+		})
+
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]string{"name": r.URL.Query().Get("name")})
+		_ = json.NewEncoder(w).Encode(map[string]string{"name": name})
 	})
 
-	f.server = httptest.NewServer(mux)
+	f.server = httptest.NewServer(f.breaks(mux))
 	t.Cleanup(f.server.Close)
 
 	return f
@@ -150,7 +224,7 @@ build:
     platforms: [linux/amd64, linux/arm64]
     spec:
       command: sh
-      args: ["-c", "mkdir -p build/dist && for f in build/dist/demo-tool build/dist/demo-tool_${FORGE_OS}_${FORGE_ARCH}; do printf '#!/bin/sh\necho demo-tool works %s\n' \"$(git rev-parse --short HEAD)\" > $f && chmod +x $f; done && printf '#!/bin/sh\necho extra\n' > build/dist/extra-tool_linux_arm64"]
+      args: ["-c", "mkdir -p build/dist && for f in build/dist/demo-tool build/dist/demo-tool_${FORGE_OS}_${FORGE_ARCH}; do printf '#!/bin/sh\necho demo-tool works %s\n' \"$(git rev-parse --short HEAD)$(cat .git/other-bytes 2>/dev/null)\" > $f && chmod +x $f; done && printf '#!/bin/sh\necho extra\n' > build/dist/extra-tool_linux_arm64"]
 
 test:
   - name: unit

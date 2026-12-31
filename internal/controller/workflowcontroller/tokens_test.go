@@ -124,6 +124,48 @@ func TestOnlyTheFixedJobsAndAStageThatPublishesHoldATokenOrARight(t *testing.T) 
 	}
 }
 
+func TestEachStageStartsFromTheTestedWorkspaceAndEvaluateResolvesItsVersions(t *testing.T) {
+	t.Parallel()
+
+	const (
+		lock     = "        run: |\n          forge-factory lock\n"
+		checkout = "        run: |\n          forge-factory checkout ${{ needs.evaluate.outputs.revision }}\n"
+		tools    = "- name: Install the toolchain from the workspace\n"
+	)
+
+	for granularity, stages := range map[string][]string{
+		workflowcontroller.JobsPerStage:    {"test", "build", "release"},
+		workflowcontroller.JobsPerSubstage: {"test-unit", "build-programs", "release-github"},
+	} {
+		spec := pipelineWithTokens()
+		spec.Jobs = granularity
+		spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{}
+		jobs := jobsOf(t, spec)
+
+		inOrder := func(id string, parts ...string) {
+			t.Helper()
+
+			rest := jobs[id].text
+			for _, part := range parts {
+				_, after, found := strings.Cut(rest, part)
+				require.True(t, found, "%s holds %q after the part before it", id, part)
+
+				rest = after
+			}
+		}
+
+		inOrder("evaluate", tools, lock, "--phase evaluate")
+		require.NotContains(t, jobs["evaluate"].text, "forge-factory checkout")
+
+		for _, id := range stages {
+			inOrder(id, tools, checkout, "- name: Mark what was here before this job ran\n", "--phase stages")
+			require.NotContains(t, jobs[id].text, "forge-factory lock", id)
+		}
+
+		require.NotContains(t, jobs["self-reconcile"].text, "forge-factory")
+	}
+}
+
 func TestAJobWithATokenAndAJobWhoseFilesReachTheReleaseNeverTouchACache(t *testing.T) {
 	t.Parallel()
 

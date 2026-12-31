@@ -310,6 +310,11 @@ func (p Pipeline) Validate() error {
 
 		engines[e.Alias] = e.Type
 
+		if kinds, _ := e.Spec["kinds"].([]any); e.Type == PortState && slices.Contains(kinds, any(citypes.KindDependencyLock)) {
+			add("%s: spec.kinds names %s; delete this entry, because forge-ci always keeps the lock files",
+				where, citypes.KindDependencyLock)
+		}
+
 		if e.Type == PortArtifact {
 			ignored := map[string]bool{}
 

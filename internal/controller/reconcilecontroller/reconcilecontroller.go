@@ -16,16 +16,12 @@ package reconcilecontroller
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -96,6 +92,8 @@ type Report struct {
 	Evaluation string `json:"evaluation,omitempty"`
 
 	Reconciliation string `json:"reconciliation,omitempty"`
+
+	Waiting string `json:"waiting,omitempty"`
 }
 
 const (
@@ -145,7 +143,8 @@ type Controller struct {
 	fs     fsadapter.FS
 	now    func() time.Time
 
-	state sync.Mutex
+	state   sync.Mutex
+	records sync.Mutex
 }
 
 func New(caller engineadapter.Caller, git gitadapter.Git, now func() time.Time) (*Controller, error) {
@@ -225,21 +224,49 @@ func (c *Controller) applyPhases(
 	)
 
 	if opts.Revision != "" {
-		revision, pinned, err = c.pinnedRevision(ctx, p, index, root, opts.Revision)
+		revision, pinned, err = c.pinnedRevision(ctx, index, opts.Revision)
 	} else {
-		revision, err = c.resolveRevision(ctx, p, root)
+		revision, index.files, err = c.resolveRevision(ctx, p, root)
 	}
 
 	if err != nil {
 		return Report{}, err
 	}
 
+	var (
+		onDisk     = revision.ID
+		decides    = phase == PhaseAll || phase == PhaseEvaluate
+		publishing = publishingStage(p, index, opts.Stage)
+		unfinished *releaseProgress
+	)
+
+	if decides && publishing != "" {
+		if unfinished, err = c.unfinishedRelease(ctx, p, index, root, revision); err != nil {
+			return Report{}, err
+		}
+	}
+
+	if unfinished != nil {
+		revision = unfinished.Decision.Revision
+	}
+
+	if opts.Revision != "" || (phase == PhaseAll && revision.ID != onDisk) {
+		if index.files, err = c.refuseAnotherWorkspace(ctx, p, index, root, revision); err != nil {
+			if unfinished != nil {
+				err = fmt.Errorf("%w: %s\n%w", ErrUnfinishedRelease, unfinished.Decision.Tag, err)
+			}
+
+			return Report{}, err
+		}
+	}
+
 	var decision releaseDecision
 
-	if phase == PhaseAll || phase == PhaseEvaluate {
-		publishing := publishingStage(p, index, opts.Stage)
-
-		if opts.Stage == "" || publishing != "" {
+	if decides {
+		switch {
+		case unfinished != nil:
+			decision = unfinished.Decision
+		case opts.Stage == "" || publishing != "":
 			decision, err = c.decideRelease(ctx, p, index, root, revision)
 			if err != nil {
 				return Report{}, err
@@ -284,7 +311,7 @@ func (c *Controller) applyPhases(
 	}
 
 	if phase == PhaseEvaluate || phase == PhaseAll {
-		if err := c.mint(ctx, index, revision); err != nil {
+		if err := c.mint(ctx, index, root, revision); err != nil {
 			return Report{}, err
 		}
 
@@ -306,10 +333,10 @@ func (c *Controller) applyPhases(
 	}
 
 	for _, stage := range p.Stages {
-		var carried []forge.Artifact
+		var carried map[string][]forge.Artifact
 
 		if hasArtifactEngine(index, stage) {
-			carried, err = c.carryForward(ctx, index, revision, root, stagesBefore(p, stage.Name), usesOf(index, stage), true)
+			carried, err = c.carryForward(ctx, p, index, revision, decision.versionOfTheRuns(), root, stagesBefore(p, stage.Name), usesOf(index, stage), true)
 			if err != nil {
 				return Report{}, fmt.Errorf("carrying what the stages before %q built: %w", stage.Name, err)
 			}
@@ -336,7 +363,11 @@ func (c *Controller) applyPhases(
 
 	report.NothingNew = total > 0 && reused == total
 
-	return report, nil
+	if publishing != "" {
+		report.Waiting, err = c.finishRelease(ctx, p, index, revision)
+	}
+
+	return report, err
 }
 
 func releaseHome(p config.Pipeline, index engineIndex, root string) (string, bool) {
@@ -449,29 +480,6 @@ func knownKinds(vocab config.Semantic, prefix string) []string {
 	return out
 }
 
-func (c *Controller) mint(ctx context.Context, index engineIndex, revision citypes.Revision) error {
-	var out citypes.StateGetOutput
-
-	if err := c.callState(ctx, index, ToolGet, citypes.StateGetInput{
-		Kind: KindRevision, Key: revision.ID, Spec: index.stateSpec,
-	}, &out); err != nil {
-		return err
-	}
-
-	if out.Found {
-		same, err := sameBeyondItsTimestamp(out.Payload, revision)
-		if err != nil {
-			return fmt.Errorf("reading revision %q: %w", revision.ID, err)
-		}
-
-		if same {
-			return nil
-		}
-	}
-
-	return c.putJSON(ctx, index, KindRevision, revision.ID, toWire(revision))
-}
-
 func (c *Controller) recordEvaluation(
 	ctx context.Context, index engineIndex, revision string, decision releaseDecision,
 ) error {
@@ -512,87 +520,6 @@ func nilWhenEmpty(m map[string]string) map[string]string {
 	return m
 }
 
-const KindDependencyLock = "dependency-lock"
-
-type lockManifest struct {
-	Version int `json:"version"`
-	Locks   []struct {
-		Path   string `json:"path"`
-		SHA256 string `json:"sha256"`
-	} `json:"locks"`
-}
-
-type dependencyLockRecord struct {
-	Revision string `json:"revision"`
-	Path     string `json:"path"`
-	SHA256   string `json:"sha256"`
-	Lockfile string `json:"lockfile"`
-}
-
-func (c *Controller) dependencyLocks(index engineIndex, revision, root string) ([]dependencyLockRecord, error) {
-	if !stateDeclaresKind(index.stateSpec, KindDependencyLock) {
-		return nil, nil
-	}
-
-	manifestPath := filepath.Join(root, filepath.FromSlash(factoryadapter.LocksPath))
-
-	exists, err := c.fs.Exists(manifestPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading the lock manifest: %w", err)
-	}
-
-	if !exists {
-		return nil, nil
-	}
-
-	raw, err := c.fs.ReadFile(manifestPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading the lock manifest: %w", err)
-	}
-
-	var manifest lockManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("reading the lock manifest: %w", err)
-	}
-
-	locks := make([]dependencyLockRecord, 0, len(manifest.Locks))
-
-	for _, lock := range manifest.Locks {
-		content, err := c.fs.ReadFile(filepath.Join(root, filepath.FromSlash(lock.Path)))
-		if err != nil {
-			return nil, fmt.Errorf("recording dependency lock %s: %w", lock.Path, err)
-		}
-
-		sum := sha256.Sum256(content)
-		if got := hex.EncodeToString(sum[:]); got != lock.SHA256 {
-			return nil, fmt.Errorf(
-				"recording dependency lock %s: the file changed since the lock resolved it "+
-					"(manifest says %s, the file hashes to %s)", lock.Path, lock.SHA256, got)
-		}
-
-		locks = append(locks, dependencyLockRecord{
-			Revision: revision, Path: lock.Path, SHA256: lock.SHA256, Lockfile: string(content),
-		})
-	}
-
-	return locks, nil
-}
-
-func stateDeclaresKind(spec map[string]any, kind string) bool {
-	list, ok := spec["kinds"].([]any)
-	if !ok {
-		return false
-	}
-
-	for _, e := range list {
-		if name, ok := e.(string); ok && name == kind {
-			return true
-		}
-	}
-
-	return false
-}
-
 func (c *Controller) applyStage(
 	ctx context.Context,
 	p config.Pipeline,
@@ -601,7 +528,7 @@ func (c *Controller) applyStage(
 	revision citypes.Revision,
 	decision releaseDecision,
 	root string,
-	carried []forge.Artifact,
+	carried map[string][]forge.Artifact,
 ) (StageReport, error) {
 	report := StageReport{Name: stage.Name, Runs: make([]citypes.Run, len(stage.Substages))}
 
@@ -632,6 +559,10 @@ func (c *Controller) applyStage(
 					Revision: revision.ID, Stage: stage.Name, Substage: sub.Name, Engine: sub.Engine,
 					Status: citypes.StatusFailed, StartedAt: c.now(),
 					Message: fmt.Sprintf("not run: needs %q, which did not pass", held),
+				}
+
+				if err := c.keepHeld(ctx, p, index, stage, sub, report.Runs[i], decision.versionOfTheRuns(), root); err != nil {
+					return StageReport{}, err
 				}
 
 				continue
@@ -729,15 +660,13 @@ func (c *Controller) applySubstage(
 	root string,
 	carried []forge.Artifact,
 ) (citypes.Run, bool, citypes.ArtifactOutput, error) {
-	key := runKey(revision.ID, stage.Name, sub.Name)
-
-	existing, err := c.getRun(ctx, index, key)
+	existing, err := c.runThatCounts(ctx, p, index, stage, sub, revision.ID, decision.versionOfTheRuns())
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 	}
 
-	if existing != nil && existing.Status == citypes.StatusPassed && allGatesPassed(*existing) {
-		atHand, err := c.artifactsAtHand(ctx, index, sub, revision.ID, root, existing)
+	if existing != nil && existing.passed() {
+		atHand, err := c.artifactsAtHand(ctx, index, sub, revision.ID, root, &existing.Run)
 		if err != nil {
 			return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 		}
@@ -747,7 +676,7 @@ func (c *Controller) applySubstage(
 				err = c.writeRecord(index.recordRoot, record{Run: *existing})
 			}
 
-			return *existing, true, citypes.ArtifactOutput{}, err
+			return existing.Run, true, citypes.ArtifactOutput{}, err
 		}
 	}
 
@@ -779,17 +708,20 @@ func (c *Controller) applySubstage(
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: %w", stage.Name, sub.Name, err)
 	}
 
-	var locks []dependencyLockRecord
+	afterTheRun, err := factoryadapter.Read(ctx, c.fs, c.git.Show, root, repoNames(p))
+	if err != nil {
+		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: %w", stage.Name, sub.Name, err)
+	}
+
+	if changed := afterTheRun.ChangesSince(index.files); changed != "" && out.Status == citypes.StatusPassed {
+		out.Status = citypes.StatusFailed
+		out.Message = "the run changed files that the revision names, so it did not test revision " + revision.ID +
+			". run forge-factory lock before forge-ci apply\n" + changed
+	}
 
 	if out.Status == citypes.StatusPassed {
 		if err := c.putArtifacts(ctx, engine, revision.ID, root, out.Forge); err != nil {
 			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("stage %q substage %q: keeping what it built: %w", stage.Name, sub.Name, err)
-		}
-
-		if locks, err = c.dependencyLocks(index, revision.ID, root); err != nil {
-			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf(
-				"stage %q substage %q: recording the closure it was proven with: %w",
-				stage.Name, sub.Name, err)
 		}
 	}
 
@@ -813,11 +745,7 @@ func (c *Controller) applySubstage(
 
 	run.Gates = gates
 
-	if err := c.keepRecord(ctx, index, record{Run: run, DependencyLocks: locks}); err != nil {
-		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
-	}
-
-	return run, false, citypes.ArtifactOutput{}, nil
+	return run, false, citypes.ArtifactOutput{}, c.keepRun(ctx, p, index, stage, sub, run, decision.versionOfTheRuns(), root)
 }
 
 func (c *Controller) evaluateGates(
@@ -1016,72 +944,6 @@ func declaredStages(p config.Pipeline, index engineIndex) []citypes.DeclaredStag
 	return out
 }
 
-func (c *Controller) resolveRevision(
-	ctx context.Context,
-	p config.Pipeline,
-	root string,
-) (citypes.Revision, error) {
-	revision := citypes.Revision{CreatedAt: c.now(), Repos: map[string]string{}}
-
-	names := repoNames(p)
-
-	worktrees := map[string]string{}
-
-	record, err := factoryadapter.Read(ctx, c.fs, c.git.Show, root, names)
-	if err != nil {
-		return citypes.Revision{}, err
-	}
-
-	for _, repo := range p.Repos {
-		dir := filepath.Join(root, repo.Name)
-
-		sha, err := c.git.HeadSHA(ctx, dir)
-		if err != nil {
-			return citypes.Revision{}, fmt.Errorf("resolving the revision of %s: %w", repo.Name, err)
-		}
-
-		worktree, err := c.git.WorktreeHash(ctx, dir, record.WrittenByTheFactory[repo.Name]...)
-		if err != nil {
-			return citypes.Revision{}, fmt.Errorf("resolving the revision of %s: %w", repo.Name, err)
-		}
-
-		revision.Repos[repo.Name] = sha
-		worktrees[repo.Name] = worktree
-
-		if worktree != "" {
-			revision.Dirty = append(revision.Dirty, repo.Name)
-		}
-	}
-
-	parts := make([]string, 0, len(names)+1)
-	parts = append(parts, p.Name)
-
-	for _, name := range names {
-		parts = append(parts, name+"="+revision.Repos[name]+"+"+worktrees[name])
-	}
-
-	unknown := unknownFiles(record, names)
-
-	for _, file := range slices.Sorted(maps.Keys(unknown)) {
-		parts = append(parts, file+"="+unknown[file])
-
-		if holder := holderOf(file); !slices.Contains(revision.Dirty, holder) {
-			revision.Dirty = append(revision.Dirty, holder)
-		}
-	}
-
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
-	revision.ID = hex.EncodeToString(sum[:])[:12]
-
-	sort.Strings(revision.Dirty)
-
-	if len(revision.Dirty) > 0 {
-		revision.ID += citypes.DirtySuffix
-	}
-
-	return revision, nil
-}
-
 func (c *Controller) readOwnership(ctx context.Context, index engineIndex) ([]citypes.Ownership, error) {
 	var out citypes.StateGetOutput
 
@@ -1116,31 +978,6 @@ func (c *Controller) writeOwnership(
 	sort.Slice(owned, func(i, j int) bool { return owned[i].Resource < owned[j].Resource })
 
 	return c.putJSON(ctx, index, KindOwned, OwnedKey, owned)
-}
-
-func (c *Controller) getRun(ctx context.Context, index engineIndex, key string) (*citypes.Run, error) {
-	if run, handedOver := index.records[key]; handedOver {
-		return &run, nil
-	}
-
-	var out citypes.StateGetOutput
-
-	if err := c.callState(ctx, index, ToolGet, citypes.StateGetInput{
-		Kind: KindRun, Key: key, Spec: index.stateSpec,
-	}, &out); err != nil {
-		return nil, err
-	}
-
-	if !out.Found {
-		return nil, nil
-	}
-
-	var run citypes.Run
-	if err := json.Unmarshal([]byte(out.Payload), &run); err != nil {
-		return nil, fmt.Errorf("reading run %q: %w", key, err)
-	}
-
-	return &run, nil
 }
 
 func (c *Controller) putJSON(ctx context.Context, index engineIndex, kind, key string, value any) error {

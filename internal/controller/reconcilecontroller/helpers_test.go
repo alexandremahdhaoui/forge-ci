@@ -69,6 +69,8 @@ type fakeEngines struct {
 	index      string
 	runOutputs map[string]citypes.RunOutput
 	runInputs  []citypes.RunInput
+	onRun      func()
+	onPublish  func()
 	gateStatus citypes.Status
 	promote    *citypes.PromotionOutput
 	failOn     map[call]error
@@ -199,6 +201,10 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		f.runInputs = append(f.runInputs, input)
 		f.mu.Unlock()
 
+		if f.onRun != nil {
+			f.onRun()
+		}
+
 		result, ok := f.runOutputs[input.Stage+"/"+input.Substage]
 		if !ok {
 			result = citypes.RunOutput{Status: citypes.StatusPassed}
@@ -235,6 +241,10 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		f.mu.Lock()
 		f.published = append(f.published, input)
 		f.mu.Unlock()
+
+		if f.onPublish != nil {
+			f.onPublish()
+		}
 
 		if f.waitsForASignature {
 			return assign(out, citypes.ArtifactOutput{Reason: "the registry waits for its signature", Index: "{}"})

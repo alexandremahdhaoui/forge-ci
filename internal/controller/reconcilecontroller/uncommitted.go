@@ -56,18 +56,6 @@ func holderOf(file string) string {
 	return holder
 }
 
-func unknownFiles(record factoryadapter.Record, repos []string) map[string]string {
-	unknown := map[string]string{}
-
-	for file, digest := range record.OfUnknownOrigin {
-		if holder := holderOf(file); holder == file || slices.Contains(repos, holder) {
-			unknown[file] = digest
-		}
-	}
-
-	return unknown
-}
-
 func (c *Controller) refuseUncommittedWork(
 	ctx context.Context, p config.Pipeline, index engineIndex, root string, revision citypes.Revision, publishing string,
 ) error {
@@ -75,14 +63,12 @@ func (c *Controller) refuseUncommittedWork(
 		return nil
 	}
 
-	names := repoNames(p)
-
-	record, err := factoryadapter.Read(ctx, c.fs, c.git.Show, root, names)
+	record, err := factoryadapter.Read(ctx, c.fs, c.git.Show, root, repoNames(p))
 	if err != nil {
 		return err
 	}
 
-	unknown := unknownFiles(record, names)
+	unknown := record.OfUnknownOrigin
 
 	var text strings.Builder
 

@@ -21,33 +21,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/factoryadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
-var ErrUnsigned = errors.New("nothing was published, because the registry has no signature")
+var (
+	ErrUnsigned      = errors.New("nothing was published, because the registry has no signature")
+	ErrPublicVersion = errors.New("a public version never changes, and these files differ from the files that it holds")
+)
 
-// A release is a substage.
-//
-// It used to be a key on a stage, which bought nothing and cost two things.
-// It needed its own phase, so a whole apply fired a stage's release the moment
-// that stage advanced while a phased apply fired every release at the end -
-// one config, two behaviours, chosen by nobody. And it made publishing a
-// special kind of thing when it is an ordinary one: a substage that names an
-// engine, a manager and a spec, and answers a run record like any other.
-//
-// What an artifact engine needs, a substage already carries. The version and
-// the revision travel to every substage; the artifacts are what the stages
-// before this one recorded. Ordering is stage order, the same tool that orders
-// everything else - a release substage in a later stage cannot run unless the
-// stages in front of it advanced, because the loop stops at the first that
-// does not.
-
-// publishSubstage runs one substage whose engine publishes. It answers a run
-// like a compute substage does, so the promotion, the gates and the reuse
-// record all read the same shape whatever the substage did.
 func (c *Controller) publishSubstage(
 	ctx context.Context,
 	p config.Pipeline,
@@ -72,7 +57,7 @@ func (c *Controller) publishSubstage(
 		StartedAt: started,
 	}
 
-	out, err := c.publish(ctx, p, index, engine, revision, decision, root, carried)
+	out, err := c.publish(ctx, p, index, stage, engine, revision, decision, root, carried)
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf("%s: %w", where, err)
 	}
@@ -84,7 +69,7 @@ func (c *Controller) publishSubstage(
 		run.Message = "published " + decision.Version
 	}
 
-	if waitsForASignature := !out.Published && out.URL == "" && out.Index != ""; waitsForASignature {
+	if waitsForASignature(out) {
 		if !aLaterStageUses(p, stage.Name, sub.Engine) {
 			return citypes.Run{}, false, citypes.ArtifactOutput{}, fmt.Errorf(
 				"%s: %w: %s. Give the engine %s a stage before this one, and name that stage in the key signature of the workflow",
@@ -101,11 +86,11 @@ func (c *Controller) publishSubstage(
 
 	run.Gates = gates
 
-	if err := c.keepRecord(ctx, index, record{Run: run}); err != nil {
-		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
-	}
+	return run, false, out, c.keepRun(ctx, p, index, stage, sub, run, decision.versionOfTheRuns(), root)
+}
 
-	return run, false, out, nil
+func waitsForASignature(out citypes.ArtifactOutput) bool {
+	return !out.Published && out.URL == "" && out.Index != ""
 }
 
 func aLaterStageUses(p config.Pipeline, stage, engine string) bool {
@@ -116,13 +101,11 @@ func aLaterStageUses(p config.Pipeline, stage, engine string) bool {
 	})
 }
 
-// publish hands the revision to one artifact engine and records what came
-// back. Nothing here decides whether to publish: the stages in front of this
-// substage decided it by advancing, and the evaluate phase decided the number.
 func (c *Controller) publish(
 	ctx context.Context,
 	p config.Pipeline,
 	index engineIndex,
+	stage config.Stage,
 	engine config.Engine,
 	revision citypes.Revision,
 	decision releaseDecision,
@@ -140,37 +123,15 @@ func (c *Controller) publish(
 		spec["root"] = root
 	}
 
-	// The engine tags every repo it is handed, so what it must leave alone is
-	// enforced by handing it less: a factory can hold members released
-	// elsewhere, or a repo this pipeline writes into every run, and the
-	// revision keeps pinning their shas while the release never touches them.
-	ignored := map[string]bool{}
-	for _, name := range config.IgnoreRepos(engine.Spec) {
-		ignored[name] = true
-	}
-
-	repos := map[string]string{}
-
-	for name, sha := range revision.Repos {
-		if !ignored[name] {
-			repos[name] = sha
-		}
-	}
-
 	in := citypes.ArtifactInput{
 		Revision:  revision.ID,
 		Version:   version,
 		TagPrefix: p.Versioning.TagPrefix,
-		Repos:     repos,
+		Repos:     releaseSet(p, engine, revision),
 		Artifacts: carried,
 		Spec:      spec,
 	}
 
-	// The last check before anything is written: the bytes. What this run
-	// would upload is digested and set against what the previous release
-	// shipped. Identical, name for name and byte for byte, means the previous
-	// release already is this release, and the revision is recorded under that
-	// number so a rerun converges by the record.
 	if decision.Previous != "" && !index.withoutState {
 		previousTag := artifactcontroller.TagName(p.Versioning.TagPrefix, decision.Previous)
 
@@ -192,6 +153,7 @@ func (c *Controller) publish(
 		if same {
 			rec := *prev
 			rec.Revision = revision.ID
+			rec.BuiltAs = decision.versionOfTheRuns()
 			rec.ReleasedAt = c.now()
 
 			if err := c.putJSON(ctx, index, KindRelease, revision.ID, rec); err != nil {
@@ -206,25 +168,58 @@ func (c *Controller) publish(
 		}
 	}
 
+	becomesPublic := publishes(p, index, stage)
+
+	var beforeTheStart releaseProgress
+
+	if becomesPublic {
+		var err error
+
+		if beforeTheStart, err = c.startRelease(ctx, index, revision, decision); err != nil {
+			return citypes.ArtifactOutput{}, err
+		}
+
+		if err := c.refuseToChangeAPublicVersion(ctx, p, index, revision.ID, decision); err != nil {
+			return citypes.ArtifactOutput{}, err
+		}
+	}
+
 	var out citypes.ArtifactOutput
 
 	if err := c.caller.Call(ctx, engine.Engine, ToolPublish, in, &out); err != nil {
+		if becomesPublic {
+			err = fmt.Errorf("%w\n%s", err, howToGiveUp(decision.Tag))
+		}
+
 		return citypes.ArtifactOutput{}, err
 	}
 
-	// Published or converged, the revision now carries this number. The record
-	// is what stops the next run from deriving another.
+	if becomesPublic && waitsForASignature(out) {
+		return out, c.writeProgress(ctx, index, beforeTheStart)
+	}
+
 	if out.Published || out.URL != "" {
 		home, _ := spec["repo"].(string)
+		tag := artifactcontroller.TagName(p.Versioning.TagPrefix, version)
+		indexOfTheRelease := out.Index
 
-		err := c.writeRelease(ctx, index, releaseRecord{
+		recorded, err := c.readRelease(ctx, index, "by-tag/"+tag)
+		if err != nil {
+			return citypes.ArtifactOutput{}, err
+		}
+
+		if indexOfTheRelease == "" && recorded != nil {
+			indexOfTheRelease = recorded.Index
+		}
+
+		err = c.writeRelease(ctx, index, releaseRecord{
 			Revision:   revision.ID,
 			Version:    version,
-			Tag:        artifactcontroller.TagName(p.Versioning.TagPrefix, version),
+			Tag:        tag,
 			Repo:       home,
 			Repos:      decision.Repos,
 			Trees:      decision.Trees,
-			Index:      out.Index,
+			Index:      indexOfTheRelease,
 			URL:        out.URL,
 			ReleasedAt: c.now(),
 		})
@@ -236,8 +231,49 @@ func (c *Controller) publish(
 	return out, nil
 }
 
-// stagesBefore is the stages in front of the named one. What they built is
-// what a substage of this stage reads.
+func (c *Controller) refuseToChangeAPublicVersion(
+	ctx context.Context, p config.Pipeline, index engineIndex, revision string, decision releaseDecision,
+) error {
+	var changed []string
+
+	for _, stage := range p.Stages {
+		if !publishes(p, index, stage) {
+			continue
+		}
+
+		for _, sub := range stage.Substages {
+			if !isArtifactEngine(index, sub.Engine) {
+				continue
+			}
+
+			run, err := c.getRun(ctx, index, runKey(revision, stage.Name, sub.Name))
+			if err != nil {
+				return err
+			}
+
+			if run == nil || run.Status != citypes.StatusPassed || run.Version != decision.versionOfTheRuns() {
+				continue
+			}
+
+			used, err := c.filesUsedBy(ctx, p, index, stage, sub, revision)
+			if err != nil {
+				return err
+			}
+
+			changed = append(changed, factoryadapter.Differences(
+				"%s: release "+decision.Tag+" holds the digest %s, this run built %s", run.Used, used)...)
+		}
+	}
+
+	if len(changed) == 0 {
+		return nil
+	}
+
+	slices.Sort(changed)
+
+	return fmt.Errorf("%w:\n  %s\n%s", ErrPublicVersion, strings.Join(slices.Compact(changed), "\n  "), howToGiveUp(decision.Tag))
+}
+
 func stagesBefore(p config.Pipeline, name string) []config.Stage {
 	for i, stage := range p.Stages {
 		if stage.Name == name {
@@ -271,15 +307,15 @@ func (c *Controller) applyAfter(
 	revision citypes.Revision,
 	decision releaseDecision,
 	root string,
-	carried []forge.Artifact,
+	carried map[string][]forge.Artifact,
 	siblings []citypes.Run,
 ) (citypes.Run, bool, citypes.ArtifactOutput, error) {
-	carried, err := c.withSiblings(ctx, index, stage, sub, revision.ID, root, carried, siblings)
+	files, err := c.filesToPublish(ctx, index, stage, sub, revision.ID, root, carried, siblings)
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 	}
 
-	run, reused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, carried)
+	run, reused, out, err := c.applySubstage(ctx, p, index, stage, sub, revision, decision, root, files)
 	if err != nil && isArtifactEngine(index, sub.Engine) && p.Signs(stage.Name) {
 		err = fmt.Errorf("%w. Files of the substages below needs: %s", err, filesOf(siblings))
 	}
@@ -307,15 +343,21 @@ func filesOf(siblings []citypes.Run) string {
 	return strings.Join(built, ", ")
 }
 
-func (c *Controller) withSiblings(
+func (c *Controller) filesToPublish(
 	ctx context.Context, index engineIndex, stage config.Stage, sub config.Substage, revision, root string,
-	carried []forge.Artifact, siblings []citypes.Run,
+	carried map[string][]forge.Artifact, siblings []citypes.Run,
 ) ([]forge.Artifact, error) {
-	if !isArtifactEngine(index, sub.Engine) || len(siblings) == 0 {
-		return carried, nil
+	if !isArtifactEngine(index, sub.Engine) {
+		return nil, nil
+	}
+
+	var files []forge.Artifact
+
+	for _, used := range slices.Compact(slices.Sorted(slices.Values(sub.Uses))) {
+		files = append(files, carried[used]...)
 	}
 
 	built, err := c.restoreArtifacts(ctx, index, revision, root, []StageReport{{Name: stage.Name, Runs: siblings}}, true)
 
-	return slices.Concat(carried, built), err
+	return append(files, built...), err
 }

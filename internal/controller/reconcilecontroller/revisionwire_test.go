@@ -183,7 +183,7 @@ func TestWhatIsActuallyMintedSatisfiesTheContract(t *testing.T) {
 				{Name: "alpha", URL: "u"},
 			}}
 
-			revision, err := c.resolveRevision(t.Context(), p, "/w")
+			revision, _, err := c.resolveRevision(t.Context(), p, "/w")
 			require.NoError(t, err)
 
 			assert.Empty(t, semanticErrors(t, revision),

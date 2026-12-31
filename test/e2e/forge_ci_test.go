@@ -437,7 +437,15 @@ func TestASelfStageUsingBootstrapReconcilesWithoutRecursing(t *testing.T) {
 	require.Contains(t, out, "stage self")
 	require.Contains(t, out, "default passed")
 
-	raw, err = os.ReadFile(filepath.Join(statePath, "runs", revisionID(t, statePath), "self", "default.json"))
+	tested, err := os.ReadDir(filepath.Join(statePath, "runs"))
+	require.NoError(t, err)
+	require.Len(t, tested, 1, "the bootstrap inside the stage starts no run of its own")
+
+	recorded, err := os.ReadDir(filepath.Join(statePath, "revisions"))
+	require.NoError(t, err)
+	require.Len(t, recorded, 2, "one revision before the change of forge-ci.yaml, and one after it")
+
+	raw, err = os.ReadFile(filepath.Join(statePath, "runs", revisionFromOutput(t, out), "self", "default.json"))
 	require.NoError(t, err)
 
 	var selfRun citypes.Run
@@ -551,7 +559,7 @@ func TestFactoryGeneratedChurnDoesNotDirtyTheRevision(t *testing.T) {
 	generate := func(content, inGit string) {
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "generated.file"), []byte(content), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "factory-generated.json"), fmt.Appendf(nil,
-			`{"version":1,"files":[{"path":"demo-repo/generated.file","sha256":"%x","gitSha256":"%x"}]}`,
+			`{"version":1,"members":["demo-repo"],"files":[{"path":"demo-repo/generated.file","sha256":"%x","gitSha256":"%x"}]}`,
 			sha256.Sum256([]byte(content)), sha256.Sum256([]byte(inGit))), 0o600))
 	}
 

@@ -29,6 +29,8 @@ const (
 
 	DefaultBranch = "main"
 
+	KindDependencyLock = "dependency-lock"
+
 	ArtifactDir = ".forge-ci/artifacts"
 	CarriedDir  = ".forge-ci/carried"
 	PackMark    = ".forge-ci/pack-mark"

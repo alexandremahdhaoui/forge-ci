@@ -30,9 +30,10 @@ type engineIndex struct {
 	stateSpec  map[string]any
 
 	secretNames []string
+	files       map[string]string
 
 	recordRoot   string
-	records      map[string]citypes.Run
+	records      map[string]recordedRun
 	withoutState bool
 }
 
@@ -41,6 +42,7 @@ func newIndex(p config.Pipeline, root string) engineIndex {
 		engines:   map[string]config.Engine{},
 		managers:  map[string]config.Manager{},
 		targetsBy: map[string]config.Target{},
+		records:   map[string]recordedRun{},
 	}
 
 	for _, e := range p.Engines {

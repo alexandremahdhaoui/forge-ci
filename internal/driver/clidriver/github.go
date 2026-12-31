@@ -15,20 +15,14 @@
 package clidriver
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 )
 
-// DefaultTokenEnv is where a GitHub credential is read from when a command
-// names no other. Actions injects it into every job, so the ordinary case
-// needs no flag.
 const DefaultTokenEnv = "GITHUB_TOKEN"
 
-// credentials are the two flags every GitHub verb carries: which environment
-// variable holds the token, and which API answers. Both are flags rather
-// than ambient values, because a tool that picks up whichever token the host
-// happens to carry cannot be pointed at the one the pipeline declared.
 type credentials struct {
 	tokenEnv   *string
 	apiBaseURL *string
@@ -51,9 +45,20 @@ func (d *Driver) publisher(c credentials) (Publisher, error) {
 	return d.github(*c.tokenEnv, *c.apiBaseURL), nil
 }
 
-// release tags one commit and publishes its release. It is what the
-// generated release workflow runs when somebody dispatches it, and both
-// halves are separately idempotent so a re-run finishes an interrupted one.
+func (d *Driver) abandon(ctx context.Context, tag, path, root string) error {
+	p, root, err := loadAt(path, root)
+	if err != nil {
+		return err
+	}
+
+	report, err := d.reconciler.Abandon(ctx, p, root, tag)
+	if err != nil {
+		return err
+	}
+
+	return d.write(report + "\n")
+}
+
 func (d *Driver) release(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("release", flag.ContinueOnError)
 	fs.SetOutput(d.out)
@@ -62,10 +67,25 @@ func (d *Driver) release(ctx context.Context, args []string) error {
 	tag := fs.String("tag", "", "the tag to publish")
 	sha := fs.String("sha", "", "the commit the tag points at")
 	dir := fs.String("dir", ".", "checkout the tag is written in")
+	abandon := fs.String("abandon", "", "give up the release with this tag. It started and can never finish, and nobody uses its number again")
+	path := fs.String("config", "", "with --abandon: path to the forge-ci file, defaults to "+DefaultPath)
+	root := fs.String("root", "", "with --abandon: directory holding the repos, defaults to the pipeline file's parent")
 	creds := bindCredentials(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parsing flags: %w", err)
+	}
+
+	if *abandon != "" {
+		if *repo != "" || *tag != "" || *sha != "" {
+			return fmt.Errorf("%w: --abandon gives a release up, and --repo, --tag and --sha publish one", ErrUsage)
+		}
+
+		return d.abandon(ctx, *abandon, cmp.Or(*path, DefaultPath), *root)
+	}
+
+	if *path != "" || *root != "" {
+		return fmt.Errorf("%w: --config and --root need --abandon", ErrUsage)
 	}
 
 	publisher, err := d.publisher(creds)

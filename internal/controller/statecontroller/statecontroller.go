@@ -32,13 +32,12 @@ const (
 	KindRevision = "revision"
 	KindRun      = "run"
 	KindOwned    = "owned"
-	// KindRelease is what a revision was released as: the version, the tag,
-	// the shas it carried and the digests it shipped. Read before a version
-	// is ever derived, so a released revision is never released twice.
-	KindRelease = "release"
+	KindRelease  = "release"
 )
 
 var (
+	ErrNoBranch = errors.New("the state repo has a remote, and its commit stands on no branch that the remote names")
+
 	ErrPath  = errors.New("the state engine needs spec.path naming the state repo")
 	ErrKind  = errors.New("unknown state kind")
 	ErrKinds = errors.New("spec.kinds must be kebab-case names")
@@ -50,13 +49,12 @@ var kinds = map[string]string{
 	KindRun:      "runs",
 	KindOwned:    "owned",
 	KindRelease:  "releases",
+
+	citypes.KindDependencyLock: "dependency-lock",
 }
 
 var kindPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// kindsFor merges spec.kinds over the built-in kinds. An extra kind maps to a
-// directory of its own name, so a caller can store new record families without
-// this engine learning what they mean.
 func kindsFor(spec map[string]any) (map[string]string, error) {
 	extras, ok := spec["kinds"]
 	if !ok {
@@ -87,11 +85,6 @@ func kindsFor(spec map[string]any) (map[string]string, error) {
 	return merged, nil
 }
 
-// lfsFor answers which kinds ride git LFS. A kind named here has its payload
-// stored as an LFS object rather than a diffable blob: the register's
-// dependency locks are the case - the content only needs to persist and be
-// verified by hash, never to diff. Every name must be a declared kind, so a
-// typo is a refusal here and not a rule that silently tracks nothing.
 func lfsFor(spec map[string]any) (map[string]bool, error) {
 	raw, ok := spec["lfs"]
 	if !ok {
@@ -141,14 +134,6 @@ func (c *Controller) Declare(spec map[string]any) (citypes.DeclareOutput, error)
 		return citypes.DeclareOutput{}, err
 	}
 
-	// The kinds are validated and NOT declared. A kind's directory exists
-	// the moment its first record is written - Put creates the path - and
-	// an empty kind is genuinely nothing to converge. Declaring one was
-	// worse than useless: git cannot carry an empty directory, so every
-	// fresh CI clone lacked it, every reconcile re-created it and reported
-	// a change, and the run stopped superseded - forever, because a
-	// directory creation pushes nothing that could fire the superseding
-	// run. Only the store root is declared.
 	if _, err := kindsFor(spec); err != nil {
 		return citypes.DeclareOutput{}, err
 	}
@@ -212,9 +197,6 @@ func (c *Controller) Put(ctx context.Context, in citypes.StatePutInput) (citypes
 			return citypes.StateGetOutput{}, fmt.Errorf("writing %s %q: %w", in.Kind, in.Key, err)
 		}
 
-		// The attributes travel in the same scoped commit as the record: a
-		// rule with no filter configured, or a filter with no rule, is a
-		// store that lies about what its blobs are.
 		targets = append(targets, attrs)
 	}
 
@@ -232,20 +214,6 @@ func (c *Controller) Put(ctx context.Context, in citypes.StatePutInput) (citypes
 	return citypes.StateGetOutput{Found: true, Payload: in.Payload}, nil
 }
 
-// push sends the store to its remote, which is what makes a record outlive
-// the run that wrote it.
-//
-// Without it a CI run reads whatever the remote holds, commits, and throws
-// the commit away with the container. Every minted revision, every run
-// record and the ownership record died that way. forge-factory reads
-// revisions/<id>.json from this repo's REMOTE to pin a remote run's member
-// shas, so the record was never found and every remote run fell back to
-// floating tags with only a log line to say so.
-//
-// There is no flag for this. A store that does not persist is not a store,
-// and a knob to turn persistence off is a knob that configures the bug
-// above. The remote is the declaration: a store that has one is pushed, and
-// one that does not is a scratch store and is left alone.
 func (c *Controller) push(ctx context.Context, root string) error {
 	if c.git == nil {
 		return nil
@@ -257,8 +225,6 @@ func (c *Controller) push(ctx context.Context, root string) error {
 	}
 
 	if !has {
-		// A scratch store with no origin is a legitimate state, and a test
-		// fixture is always in it.
 		return nil
 	}
 
@@ -268,7 +234,7 @@ func (c *Controller) push(ctx context.Context, root string) error {
 	}
 
 	if branch == "" {
-		return nil
+		return fmt.Errorf("%w: run git -C %s remote set-head origin --auto", ErrNoBranch, root)
 	}
 
 	err = c.git.Push(ctx, root, branch)
@@ -276,9 +242,6 @@ func (c *Controller) push(ctx context.Context, root string) error {
 		return err
 	}
 
-	// The remote moved under this run. Every record is a file of its own, so
-	// replaying this run's commits on top of the other run's is the whole
-	// resolution: neither run loses a record and nobody picks a winner.
 	if err := c.git.PullRebase(ctx, root, branch); err != nil {
 		return err
 	}
@@ -317,10 +280,6 @@ func (c *Controller) List(ctx context.Context, in citypes.StateGetInput) (citype
 	return citypes.StateListOutput{Keys: keys}, nil
 }
 
-// ensureLFSAttributes keeps the one line that marks a kind's directory as
-// LFS-tracked, and answers the .gitattributes path. Appending is convergent:
-// a line already there is left alone, and nothing this engine did not write
-// is touched.
 func (c *Controller) ensureLFSAttributes(root, dir string) (string, error) {
 	path := filepath.Join(root, ".gitattributes")
 	rule := dir + "/** filter=lfs diff=lfs merge=lfs -text"
@@ -358,15 +317,6 @@ func (c *Controller) ensureLFSAttributes(root, dir string) (string, error) {
 	return path, nil
 }
 
-// commit records exactly the files this write produced, and answers whether a
-// commit happened. An identical payload stages nothing, and a caller that
-// pushed on that would push nothing every time a run re-recorded a record it
-// already had.
-//
-// Only the named paths are staged, asked about and committed. The store often
-// shares a repo with other work, and this used to ask git about the whole
-// index and then commit with no pathspec, so a human's staged file was swept
-// into a "ci:" commit and pushed under the engine's name.
 func (c *Controller) commit(ctx context.Context, root string, targets []string, kind, key string, lfs bool) (bool, error) {
 	if c.git == nil {
 		return false, nil
@@ -383,23 +333,12 @@ func (c *Controller) commit(ctx context.Context, root string, targets []string, 
 		}
 	}
 
-	// The filters go in before the first add: the clean filter is what turns
-	// the blob into a pointer, and adding without it commits full content
-	// under an attribute that promises otherwise.
 	if lfs {
 		if err := c.git.LFSInstall(ctx, root); err != nil {
 			return false, fmt.Errorf("recording %s %q: %w", kind, key, err)
 		}
 	}
 
-	// git -C root resolves pathspecs inside the repo, so each target is
-	// handed over relative to it - a store named by a relative path would
-	// otherwise stage a root-prefixed path that exists nowhere.
-	//
-	// A target that does not resolve under the root is refused rather than
-	// passed through absolute. Handing `git -C root` a path outside the repo
-	// is not a record this engine can write, and falling back to it turned a
-	// bad spec.path into a confusing git error somewhere else.
 	relTargets := make([]string, 0, len(targets))
 
 	for _, target := range targets {
@@ -457,16 +396,6 @@ func (c *Controller) pathFor(spec map[string]any, kind, key string) (string, err
 	return filepath.Join(root, dir, filepath.FromSlash(clean)+".json"), nil
 }
 
-// rootOf answers where the state repo is on disk.
-//
-// spec.path is relative to the pipeline root, not to whatever directory
-// forge-ci happened to start in. The core passes that root in spec.root, and
-// joining is a no-op for the ordinary case where they are the same. Where
-// they are not - the generated CI does `cd <member>` then `--root ..` - the
-// store used to land one level too deep, inside a member whose .gitignore
-// then swallowed every record.
-//
-// An absolute path is taken as written; an instance naming one means it.
 func rootOf(spec map[string]any) (string, error) {
 	dir, _ := spec["path"].(string)
 	if strings.TrimSpace(dir) == "" {

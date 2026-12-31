@@ -120,7 +120,7 @@ func TestTheFilesThatTheRealFactoryWritesDoNotMakeARevisionDirty(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(repo, name), append(written, "\n// a person\n"...), 0o600))
 
 		out, _ := run(t, root, "forge-ci", "apply", "--config", config)
-		require.Contains(t, out, "-dirty", "a change of a person in %s stays visible", name)
+		require.Contains(t, out, "demo-repo/"+name+": the file changed since the lock resolved it")
 		require.NoError(t, os.WriteFile(filepath.Join(repo, name), written, 0o600))
 	}
 

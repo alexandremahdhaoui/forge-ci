@@ -15,13 +15,11 @@
 package reconcilecontroller
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"path/filepath"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -31,8 +29,7 @@ import (
 var ErrRecord = errors.New("the record of an earlier job does not fit to this run")
 
 type record struct {
-	Run             citypes.Run            `json:"run"`
-	DependencyLocks []dependencyLockRecord `json:"dependencyLocks,omitempty"`
+	Run recordedRun `json:"run"`
 }
 
 func recordFile(root, revision, stage, substage string) string {
@@ -68,12 +65,6 @@ func (c *Controller) writeRecord(root string, kept record) error {
 }
 
 func (c *Controller) putRecord(ctx context.Context, index engineIndex, kept record) error {
-	for _, lock := range kept.DependencyLocks {
-		if err := c.putJSON(ctx, index, KindDependencyLock, lock.Revision+"/"+lock.Path, lock); err != nil {
-			return err
-		}
-	}
-
 	return c.putJSON(ctx, index, KindRun, runKey(kept.Run.Revision, kept.Run.Stage, kept.Run.Substage), kept.Run)
 }
 
@@ -98,9 +89,12 @@ func (c *Controller) recordsOf(root, revision string, stages []config.Stage) ([]
 				return nil, fmt.Errorf("reading the record of %s/%s: %w", stage.Name, sub.Name, err)
 			}
 
+			decoder := json.NewDecoder(bytes.NewReader(payload))
+			decoder.DisallowUnknownFields()
+
 			var kept record
-			if err := json.Unmarshal(payload, &kept); err != nil {
-				return nil, fmt.Errorf("reading the record of %s/%s: %w", stage.Name, sub.Name, err)
+			if err := decoder.Decode(&kept); err != nil {
+				return nil, fmt.Errorf("reading the record of %s/%s: %w: %w", stage.Name, sub.Name, ErrRecord, err)
 			}
 
 			if err := kept.fits(revision, stage.Name, sub.Name); err != nil {
@@ -118,14 +112,6 @@ func (r record) fits(revision, stage, substage string) error {
 	if r.Run.Revision != revision || r.Run.Stage != stage || r.Run.Substage != substage {
 		return fmt.Errorf("%w: it names %s/%s of the revision %s, and the file belongs to %s/%s of the revision %s",
 			ErrRecord, r.Run.Stage, r.Run.Substage, r.Run.Revision, stage, substage, revision)
-	}
-
-	for _, lock := range r.DependencyLocks {
-		sum := sha256.Sum256([]byte(lock.Lockfile))
-
-		if lock.Revision != revision || !filepath.IsLocal(lock.Path) || path.Clean(lock.Path) != lock.Path || hex.EncodeToString(sum[:]) != lock.SHA256 {
-			return fmt.Errorf("%w: its dependency lock %q of the revision %s has a wrong path, revision or checksum", ErrRecord, lock.Path, lock.Revision)
-		}
 	}
 
 	return nil

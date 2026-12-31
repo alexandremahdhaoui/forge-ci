@@ -15,18 +15,20 @@
 package factoryadapter
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
-	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -37,11 +39,26 @@ const (
 	sourceDirectory = "workspace"
 )
 
-var copiesAtTheRoot = []string{"forge-ci.yaml", factoryFile}
+var ErrNoMembers = errors.New("the record " + GeneratedPath + " does not name the members of the workspace. run: forge-factory sync")
+
+var (
+	copiesAtTheRoot   = []string{"forge-ci.yaml", factoryFile}
+	toolsOfTheFactory = []string{".forge/engines.yaml", ".forge/toolchain-image"}
+)
 
 type Record struct {
+	Members             []string
 	WrittenByTheFactory map[string][]string
 	OfUnknownOrigin     map[string]string
+	Files               map[string]string
+}
+
+type Lock struct {
+	Path      string
+	SHA256    string
+	GitSHA256 string
+	Digest    string
+	Content   string
 }
 
 type Show func(ctx context.Context, dir, revision, file string) (content string, found bool, err error)
@@ -52,53 +69,55 @@ type recordedFile struct {
 	GitSHA256 string `json:"gitSha256"`
 }
 
+type records struct {
+	members   []string
+	generated []recordedFile
+	locks     []recordedFile
+}
+
 type reader struct {
 	fs   fsadapter.FS
 	show Show
 	root string
 }
 
-func Read(ctx context.Context, fs fsadapter.FS, show Show, root string, members []string) (Record, error) {
+func Read(ctx context.Context, fs fsadapter.FS, show Show, root string, repos []string) (Record, error) {
 	r := reader{fs: fs, show: show, root: root}
 
-	files, err := r.recordedFiles()
+	recorded, err := r.records()
 	if err != nil {
 		return Record{}, err
 	}
 
-	record := Record{WrittenByTheFactory: map[string][]string{}, OfUnknownOrigin: map[string]string{}}
+	members := slices.Concat(recorded.members, repos)
+	slices.Sort(members)
+
+	record := Record{
+		Members:             slices.Compact(members),
+		WrittenByTheFactory: map[string][]string{},
+		OfUnknownOrigin:     map[string]string{},
+		Files:               map[string]string{},
+	}
+
+	files := map[string]recordedFile{}
+	for _, file := range slices.Concat(recorded.generated, recorded.locks) {
+		files[path.Clean(file.Path)] = file
+	}
 
 	for name, file := range files {
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-
-		digest, err := r.digestOf(name)
-		if err != nil {
+		if err := r.add(ctx, &record, name, file); err != nil {
 			return Record{}, err
 		}
+	}
 
-		if digest == "" {
-			continue
-		}
+	partOfTheID := slices.Clone(toolsOfTheFactory)
+	for _, lock := range recorded.locks {
+		partOfTheID = append(partOfTheID, path.Clean(lock.Path))
+	}
 
-		member, rest, inMember := strings.Cut(name, "/")
-
-		var committed string
-		if inMember {
-			if committed, err = r.digestInGit(ctx, member, rest); err != nil {
-				return Record{}, err
-			}
-		}
-
-		isTheContentOfGit := digest == committed
-		isTheLastContentOfTheFactory := digest == file.SHA256 && committed == file.GitSHA256
-
-		switch {
-		case !isTheContentOfGit && !isTheLastContentOfTheFactory:
-			record.OfUnknownOrigin[name] = digest
-		case inMember:
-			record.WrittenByTheFactory[member] = append(record.WrittenByTheFactory[member], rest)
+	for _, name := range partOfTheID {
+		if err := r.addDigest(record.Files, name); err != nil {
+			return Record{}, err
 		}
 	}
 
@@ -106,88 +125,60 @@ func Read(ctx context.Context, fs fsadapter.FS, show Show, root string, members 
 		slices.Sort(excused)
 	}
 
-	return record, r.addTheChangedCopies(ctx, members, record.OfUnknownOrigin)
+	ofAFactory := len(recorded.members) > 0
+
+	return record, r.addTheCopies(ctx, record, ofAFactory)
 }
 
-func (r reader) recordedFiles() (map[string]recordedFile, error) {
-	var generated struct {
-		Files []recordedFile `json:"files"`
+func (r reader) add(ctx context.Context, record *Record, name string, file recordedFile) error {
+	if strings.HasPrefix(name, ".") {
+		return nil
 	}
 
-	if err := r.readJSON(GeneratedPath, &generated); err != nil {
-		return nil, err
-	}
-
-	var locks struct {
-		Locks []recordedFile `json:"locks"`
-	}
-
-	if err := r.readJSON(LocksPath, &locks); err != nil {
-		return nil, err
-	}
-
-	files := map[string]recordedFile{}
-	for _, file := range append(generated.Files, locks.Locks...) {
-		files[path.Clean(file.Path)] = file
-	}
-
-	return files, nil
-}
-
-func (r reader) clonedMembers() ([]string, error) {
-	target := filepath.Join(r.root, factoryFile)
-
-	exists, err := r.fs.Exists(target)
-	if err != nil || !exists {
-		return nil, err
-	}
-
-	raw, err := r.fs.ReadFile(target)
-	if err != nil {
-		return nil, err
-	}
-
-	var factory struct {
-		Repos []struct {
-			Name string `json:"name"`
-		} `json:"repos"`
-	}
-
-	if err := yaml.Unmarshal(raw, &factory); err != nil {
-		return nil, fmt.Errorf("reading the members in %s: %w", factoryFile, err)
-	}
-
-	var cloned []string
-
-	for _, repo := range factory.Repos {
-		exists, err := r.fs.Exists(filepath.Join(r.root, repo.Name, ".git"))
-		if err != nil {
-			return nil, err
-		}
-
-		if exists {
-			cloned = append(cloned, repo.Name)
-		}
-	}
-
-	return cloned, nil
-}
-
-func (r reader) addTheChangedCopies(ctx context.Context, repos []string, changed map[string]string) error {
-	ofAFactory, err := r.fs.Exists(filepath.Join(r.root, filepath.FromSlash(GeneratedPath)))
-	if err != nil {
+	digest, _, err := r.digestOf(name)
+	if err != nil || digest == "" {
 		return err
 	}
 
-	cloned, err := r.clonedMembers()
-	if err != nil {
+	member, rest, inMember := strings.Cut(name, "/")
+
+	var committed string
+	if inMember {
+		if committed, err = r.digestInGit(ctx, member, rest); err != nil {
+			return err
+		}
+	} else {
+		record.Files[name] = digest
+	}
+
+	isTheContentOfGit := digest == committed
+	isTheLastContentOfTheFactory := digest == file.SHA256 && committed == file.GitSHA256
+
+	switch {
+	case !isTheContentOfGit && !isTheLastContentOfTheFactory:
+		record.OfUnknownOrigin[name] = digest
+		record.Files[name] = digest
+	case inMember:
+		record.WrittenByTheFactory[member] = append(record.WrittenByTheFactory[member], rest)
+	}
+
+	return nil
+}
+
+func (r reader) addDigest(files map[string]string, name string) error {
+	digest, _, err := r.digestOf(name)
+	if err != nil || digest == "" {
 		return err
 	}
 
-	members := slices.Concat(repos, cloned)
+	files[name] = digest
 
+	return nil
+}
+
+func (r reader) addTheCopies(ctx context.Context, record Record, ofAFactory bool) error {
 	for _, name := range copiesAtTheRoot {
-		digest, err := r.digestOf(name)
+		digest, _, err := r.digestOf(name)
 		if err != nil {
 			return err
 		}
@@ -196,9 +187,11 @@ func (r reader) addTheChangedCopies(ctx context.Context, repos []string, changed
 			continue
 		}
 
+		record.Files[name] = digest
+
 		var sources []string
 
-		for _, member := range members {
+		for _, member := range record.Members {
 			committed, err := r.digestInGit(ctx, member, sourceDirectory+"/"+name)
 			if err != nil {
 				return err
@@ -212,11 +205,89 @@ func (r reader) addTheChangedCopies(ctx context.Context, repos []string, changed
 		needsASource := ofAFactory || len(sources) > 0
 
 		if needsASource && !slices.Contains(sources, digest) {
-			changed[name] = digest
+			record.OfUnknownOrigin[name] = digest
 		}
 	}
 
 	return nil
+}
+
+func (r reader) records() (records, error) {
+	var generated struct {
+		Members []string       `json:"members"`
+		Files   []recordedFile `json:"files"`
+	}
+
+	recorded, err := r.readJSON(GeneratedPath, &generated)
+	if err != nil {
+		return records{}, err
+	}
+
+	ofAFactory, err := r.fs.Exists(filepath.Join(r.root, factoryFile))
+	if err != nil {
+		return records{}, err
+	}
+
+	if (recorded || ofAFactory) && len(generated.Members) == 0 {
+		return records{}, ErrNoMembers
+	}
+
+	var locks struct {
+		Locks []recordedFile `json:"locks"`
+	}
+
+	if _, err := r.readJSON(LocksPath, &locks); err != nil {
+		return records{}, err
+	}
+
+	return records{members: generated.Members, generated: generated.Files, locks: locks.Locks}, nil
+}
+
+func ReadLocks(fs fsadapter.FS, root string) ([]Lock, error) {
+	r := reader{fs: fs, root: root}
+
+	var recorded struct {
+		Locks []recordedFile `json:"locks"`
+	}
+
+	if _, err := r.readJSON(LocksPath, &recorded); err != nil {
+		return nil, err
+	}
+
+	locks := make([]Lock, 0, len(recorded.Locks))
+
+	for _, file := range recorded.Locks {
+		digest, content, err := r.digestOf(file.Path)
+		if err != nil {
+			return nil, err
+		}
+
+		locks = append(locks, Lock{
+			Path: file.Path, SHA256: file.SHA256, GitSHA256: file.GitSHA256, Digest: digest, Content: content,
+		})
+	}
+
+	return locks, nil
+}
+
+func (r Record) ChangesSince(before map[string]string) string {
+	return strings.Join(Differences("%s changed from %s to %s", before, r.Files), "\n")
+}
+
+func Differences(format string, wanted, found map[string]string) []string {
+	all := map[string]string{}
+	maps.Copy(all, wanted)
+	maps.Copy(all, found)
+
+	var lines []string
+
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if wanted[name] != found[name] {
+			lines = append(lines, fmt.Sprintf(format, name, cmp.Or(wanted[name], "nothing"), cmp.Or(found[name], "nothing")))
+		}
+	}
+
+	return lines
 }
 
 func (r reader) digestInGit(ctx context.Context, member, file string) (string, error) {
@@ -229,46 +300,46 @@ func (r reader) digestInGit(ctx context.Context, member, file string) (string, e
 		return "", nil
 	}
 
-	return digest([]byte(content)), nil
+	return digestOf([]byte(content)), nil
 }
 
-func (r reader) readJSON(name string, into any) error {
+func (r reader) readJSON(name string, into any) (bool, error) {
 	target := filepath.Join(r.root, filepath.FromSlash(name))
 
 	exists, err := r.fs.Exists(target)
 	if err != nil || !exists {
-		return err
+		return false, err
 	}
 
 	raw, err := r.fs.ReadFile(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if err := json.Unmarshal(raw, into); err != nil {
-		return fmt.Errorf("reading the record %s of forge-factory: %w", name, err)
+		return false, fmt.Errorf("reading the record %s of forge-factory: %w", name, err)
 	}
 
-	return nil
+	return true, nil
 }
 
-func (r reader) digestOf(name string) (string, error) {
+func (r reader) digestOf(name string) (digest, content string, err error) {
 	target := filepath.Join(r.root, filepath.FromSlash(name))
 
 	exists, err := r.fs.Exists(target)
 	if err != nil || !exists {
-		return "", err
+		return "", "", err
 	}
 
 	raw, err := r.fs.ReadFile(target)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	return digest(raw), nil
+	return digestOf(raw), string(raw), nil
 }
 
-func digest(content []byte) string {
+func digestOf(content []byte) string {
 	sum := sha256.Sum256(content)
 
 	return hex.EncodeToString(sum[:])

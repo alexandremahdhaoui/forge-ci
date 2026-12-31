@@ -25,6 +25,7 @@ runs where, and what gets promoted. It calls forge for the rest.
 | `poll` | Asks the triggers whether anything moved. |
 | `validate` | Checks the file and stops. |
 | `release` | Tags one commit somebody named and publishes its release. What the generated release workflow runs. |
+| `release --abandon <tag>` | Gives up a release that started and can never finish. |
 
 `apply` is idempotent, so triggers are dumb. A webhook, a cron and your
 keyboard all call the same thing and a duplicate call costs nothing.
@@ -54,6 +55,61 @@ ignores and for the lock files at the root of the workspace. forge-ci.yaml and
 forge-factory.yaml at the root must equal the committed files in the directory
 `workspace` of the factory repository. `apply --stage <name>` alone tests
 uncommitted work in a stage that publishes nothing.
+
+The id of a revision holds everything that a job can use: the commit of each
+member of the workspace, the changes that are not committed, the digests of all
+lock files, and the digests of the files at the root of the workspace. A new
+commit in any member, or another version of a library, is another revision, so a
+passing run never counts for it. The list `repos` of the pipeline only says what
+gets released. `forge-factory sync` records the names of the members, without
+the repository that holds the state.
+
+A passing run counts for the exact files that it used and built. forge-ci
+records the digest of each file that a run built, and the digests of the files
+that a run used from earlier stages. A run that used other files runs again. A
+run that built files and each run of a stage that publishes count only for the
+version of their release, because a program can hold its version. A run that
+neither used nor built a file counts for the revision.
+
+A lock file that forge-factory did not write and that git does not hold stays
+unknown everywhere. The state keeps the two digests of the record beside the
+content, and `forge-factory checkout` puts them back unchanged.
+
+## A release that stopped
+
+A release has a record in the state. The record says `started` before the first
+file is public and `finished` after the last stage that publishes. When a run
+finds a release that started and did not finish, the run completes exactly this
+release first, with its own version and its own commits. Newer commits wait. The
+last line of the run names their number and the command for the next run.
+
+A release that can never finish needs a person. `forge-ci release --abandon
+v0.73.0` records who gave the release up and when. forge-ci never uses the
+number v0.73.0 again. The command refuses a release that is finished and a
+version that never started. The next release counts its commits from the last
+release that nobody gave up, and it builds and publishes every part again under
+its own number.
+
+A public version never changes its content. A new run on GitHub has no files of
+the run that stopped, so it builds them again. When a new file differs from a
+file that a public part already holds, the run stops before it publishes
+anything. The error names each file with both digests and the command
+`forge-ci release --abandon` with the number. The image engine compares its
+image with the registry of images in the same way, and the release engine
+compares its files with the release on GitHub. A build that does not give the
+same bytes twice therefore costs a new number after a stop.
+
+A run that completes an older release uses the newest forge-factory and not the
+one of the revision, because GitHub starts the container of a job before a step
+can read the revision. A newer forge-factory can write other text into
+`go.work`, `Cargo.toml`, `pnpm-workspace.yaml` or `.forge/engines.yaml`. The
+stage then stops, names these files and names `forge-ci release --abandon`.
+
+A person who starts the release workflow by hand, or repeats an old run of the
+release workflow, must not use the number of an abandoned release. The command
+`forge-ci release --tag` does not read the state, so it cannot refuse the number.
+
+## Phases, stages and releases
 
 There is no release phase. A release is a substage that names an artifact
 engine, so it runs where the pipeline puts it, under `stages` like anything
@@ -92,6 +148,14 @@ run, so the phases after it would look for records under an id nothing
 wrote. A record for another revision is refused; a record from before the
 revision travelled has none, and the phase resolves its own, so an apply
 in flight over an upgrade finishes the way it started.
+
+On GitHub each job starts in a new clone. The job `evaluate` runs
+`forge-factory lock` before it resolves the revision, so the id holds the
+versions that the stages use. Each stage job runs `forge-factory checkout` with
+the id of the revision before it runs the stage, so a commit that somebody
+pushes during a run never changes what the run tests. A pipeline with one job
+for the complete `apply` writes `forge-factory lock` into its own `command`
+before `forge-ci apply` when a substage has the key `sync`.
 
 Every rendered job carries a title: derived from the stage and substage
 names, unless the stage or substage declares a `displayName`, which is used

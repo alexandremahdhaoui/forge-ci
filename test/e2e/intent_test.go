@@ -219,6 +219,7 @@ func TestAPhaseCarriesOnAfterAStageMovedAPipelineRepo(t *testing.T) {
 	out, err = apply("--phase", "stages", "--stage", "build")
 	require.NoError(t, err, out)
 
+	evaluated := strings.TrimSpace(mustRun(t, repo, "git", "rev-parse", "HEAD"))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "published.txt"), []byte("catalog"), 0o600))
 	mustRun(t, repo, "git", "add", "published.txt")
 	mustRun(t, repo, "git", "commit", "-m", "forge-ci: publish")
@@ -228,9 +229,18 @@ func TestAPhaseCarriesOnAfterAStageMovedAPipelineRepo(t *testing.T) {
 	require.Contains(t, out, "no evaluation recorded")
 
 	out, err = apply("--phase", "stages", "--stage", "release", "--revision", revision)
+	require.Error(t, err, "the disk holds the commit of the stage and not the evaluated one")
+	require.Contains(t, out, "demo-repo: the revision holds "+evaluated)
+	require.Contains(t, out, "run: forge-factory checkout "+revision)
+	require.Equal(t, "v0.1.0", fake.releases["owner/demo-repo"], "a refused stage releases nothing")
+
+	mustRun(t, repo, "git", "switch", "--detach", evaluated)
+
+	out, err = apply("--phase", "stages", "--stage", "release", "--revision", revision)
 	require.NoError(t, err, out)
 	require.Equal(t, "v0.1.1", fake.releases["owner/demo-repo"])
 	require.ElementsMatch(t, []string{"v0.1.0", "v0.1.1"}, strings.Fields(mustRun(t, origin, "git", "tag")))
+	require.Equal(t, evaluated, strings.TrimSpace(mustRun(t, origin, "git", "rev-parse", "v0.1.1^{commit}")))
 }
 
 func revisionFrom(t *testing.T, report string) string {
@@ -257,4 +267,21 @@ func removeBuilt(t *testing.T, repo string) {
 	for _, f := range built {
 		require.NoError(t, os.Remove(f))
 	}
+}
+
+func TestOneRunReleasesItsEvaluatedCommitAlthoughAStageCommitsIntoAPipelineRepo(t *testing.T) {
+	fake := newReleaseFake(t)
+	root, repo, origin := releasingRepo(t, fake, "")
+
+	commits := strings.Replace(releaseForgeYAML, `args: ["-c", "true"]`,
+		`args: ["-c", "echo catalog > published.txt && git add published.txt && git commit -qm 'forge-ci: publish'"]`, 1)
+	require.NotEqual(t, releaseForgeYAML, commits)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "forge.yaml"), []byte(commits), 0o600))
+	mustRun(t, repo, "git", "commit", "-am", "fix: the door")
+	evaluated := strings.TrimSpace(mustRun(t, repo, "git", "rev-parse", "HEAD"))
+
+	mustRun(t, root, "forge-ci", "apply", "--config", "forge-ci.yaml", "--root", ".")
+	require.Equal(t, evaluated, strings.TrimSpace(mustRun(t, repo, "git", "rev-parse", "HEAD~1")), "the stage added one commit")
+	require.Equal(t, "v0.1.1", fake.releases["owner/demo-repo"])
+	require.Equal(t, evaluated, strings.TrimSpace(mustRun(t, origin, "git", "rev-parse", "v0.1.1^{commit}")))
 }

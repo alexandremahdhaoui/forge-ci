@@ -100,7 +100,7 @@ func TestAFileCountsAsWrittenByTheFactoryOnlyWhenItsContentIsKnown(t *testing.T)
 
 			root := t.TempDir()
 			write(t, root, "one/go.mod", onDisk)
-			write(t, root, factoryadapter.GeneratedPath, `{"files": [{"path": "one/go.mod", "versions": {"a/module": "v1.0.0"}}]}`)
+			write(t, root, factoryadapter.GeneratedPath, `{"members": ["one"], "files": [{"path": "one/go.mod", "versions": {"a/module": "v1.0.0"}}]}`)
 			write(t, root, factoryadapter.LocksPath, `{"locks": [`+tc.lock+`]}`)
 
 			record := read(t, root, tc.git, "one")
@@ -121,7 +121,7 @@ func TestAFileAtTheRootThatThePersonChangedIsNamed(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	write(t, root, factoryadapter.GeneratedPath, fmt.Sprintf(`{"files": [{"path": "go.work", "sha256": %q}]}`, digestOf("use one")))
+	write(t, root, factoryadapter.GeneratedPath, fmt.Sprintf(`{"members": ["one"], "files": [{"path": "go.work", "sha256": %q}]}`, digestOf("use one")))
 	write(t, root, factoryadapter.LocksPath, fmt.Sprintf(`{"locks": [{"path": "Cargo.lock", "sha256": %q}]}`, digestOf("a lock")))
 	write(t, root, "go.work", "use one")
 	write(t, root, "Cargo.lock", "a lock")
@@ -144,14 +144,12 @@ func TestAFileAtTheRootThatThePersonChangedIsNamed(t *testing.T) {
 func TestAChangedCopyIsNamedAlsoWhenThePipelineDoesNotListTheFactoryRepository(t *testing.T) {
 	t.Parallel()
 
-	const factory = "repos:\n  - name: one\n  - name: the-factory\n  - name: not-cloned\n"
+	const factory = "repos:\n  - name: one\n  - name: the-factory\n"
 
 	root := t.TempDir()
-	write(t, root, factoryadapter.GeneratedPath, `{"files": []}`)
+	write(t, root, factoryadapter.GeneratedPath, `{"members": ["one", "the-factory"], "files": []}`)
 	write(t, root, "forge-factory.yaml", factory)
 	write(t, root, "forge-ci.yaml", "name: one")
-	write(t, root, "one/.git/HEAD", "")
-	write(t, root, "the-factory/.git/HEAD", "")
 
 	git := committed{"the-factory/workspace/forge-ci.yaml": "name: one", "the-factory/workspace/forge-factory.yaml": factory}
 	require.Empty(t, read(t, root, git, "one").OfUnknownOrigin)
@@ -167,25 +165,15 @@ func TestACopyWithoutASourceInAWorkspaceOfAFactoryIsNamed(t *testing.T) {
 	write(t, root, "forge-ci.yaml", "name: one")
 	require.Empty(t, read(t, root, committed{}, "one").OfUnknownOrigin, "no factory wrote this workspace")
 
-	write(t, root, factoryadapter.GeneratedPath, `{"files": []}`)
+	write(t, root, factoryadapter.GeneratedPath, `{"members": ["one"], "files": []}`)
 	require.Equal(t, map[string]string{"forge-ci.yaml": digestOf("name: one")}, read(t, root, committed{}, "one").OfUnknownOrigin)
-}
-
-func TestAFactoryFileThatNobodyCanReadIsAnErrorWithItsName(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	write(t, root, "forge-factory.yaml", "repos: 3")
-
-	_, err := factoryadapter.Read(t.Context(), fsadapter.New(), committed{}.show(root), root, nil)
-	require.ErrorContains(t, err, "reading the members in forge-factory.yaml")
 }
 
 func TestAFileThatIsNotThereAndAFileOfTheFactoryItselfAreNoQuestion(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	write(t, root, factoryadapter.GeneratedPath, `{"files": [{"path": ".forge/engines.yaml"}, {"path": "one/go.mod"}]}`)
+	write(t, root, factoryadapter.GeneratedPath, `{"members": ["one"], "files": [{"path": ".forge/engines.yaml"}, {"path": "one/go.mod"}]}`)
 	write(t, root, ".forge/engines.yaml", "engines")
 
 	record := read(t, root, committed{}, "one")
@@ -236,4 +224,69 @@ func TestAnAnswerThatGitCannotGiveStopsTheReader(t *testing.T) {
 
 	_, err = factoryadapter.Read(t.Context(), fsadapter.New(), refuses, atTheRoot, []string{"one"})
 	require.ErrorIs(t, err, errBoom)
+}
+
+func TestAWorkspaceOfAFactoryWithoutTheNamesOfItsMembersIsRefusedWithTheCommand(t *testing.T) {
+	t.Parallel()
+
+	for name, content := range map[string]string{
+		"forge-factory.yaml":         "name: one",
+		factoryadapter.GeneratedPath: `{"files": []}`,
+	} {
+		root := t.TempDir()
+		write(t, root, name, content)
+
+		_, err := factoryadapter.Read(t.Context(), fsadapter.New(), committed{}.show(root), root, []string{"one"})
+		require.ErrorIs(t, err, factoryadapter.ErrNoMembers)
+		require.ErrorContains(t, err, "forge-factory sync")
+	}
+}
+
+func TestTheMembersOfTheFactoryAndTheRepositoriesOfThePipelineAreNamedOnce(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.GeneratedPath, `{"members": ["two", "one"], "files": []}`)
+
+	require.Equal(t, []string{"one", "three", "two"}, read(t, root, committed{}, "three", "one").Members)
+}
+
+func TestTheRecordHoldsTheDigestOfEachLockFileAndEachFileAtTheRoot(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, factoryadapter.GeneratedPath, `{"members": ["one"], "files": [
+		{"path": "go.work"},
+		{"path": ".forge/engines.yaml"},
+		{"path": "one/generated.go", "sha256": "`+digestOf("package one")+`"}
+	]}`)
+	write(t, root, factoryadapter.LocksPath, `{"locks": [
+		{"path": "Cargo.lock"},
+		{"path": "one/go.sum", "sha256": "`+digestOf("a lock")+`"},
+		{"path": "one/not-there.lock"}
+	]}`)
+
+	want := map[string]string{}
+
+	for name, content := range map[string]string{
+		"go.work": "use one", "Cargo.lock": "a lock of the workspace", "one/go.sum": "a lock",
+		"forge-ci.yaml": "name: one", "forge-factory.yaml": "name: one",
+		".forge/engines.yaml": "engines", ".forge/toolchain-image": "an image with its version",
+	} {
+		write(t, root, name, content)
+		want[name] = digestOf(content)
+	}
+
+	write(t, root, ".forge/env", "a path of this machine")
+	write(t, root, "one/generated.go", "package one")
+	write(t, root, "FOLLOWUP.md", "no build reads this file")
+	require.Equal(t, want, read(t, root, committed{}).Files)
+
+	write(t, root, "Cargo.lock", "another version of a library")
+	want["Cargo.lock"] = digestOf("another version of a library")
+	require.Equal(t, want, read(t, root, committed{}).Files)
+
+	require.NoError(t, os.Remove(filepath.Join(root, "Cargo.lock")))
+	delete(want, "Cargo.lock")
+	require.Equal(t, want, read(t, root, committed{}).Files)
 }

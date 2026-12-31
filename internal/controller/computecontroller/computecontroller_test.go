@@ -243,15 +243,17 @@ func TestSyncConvergesTheWorkspaceBeforeAnyTarget(t *testing.T) {
 		}
 	}
 
-	runner.EXPECT().RunEnv(mock.Anything, "/work", mock.Anything, "forge-factory", "sync").
+	root := t.TempDir()
+
+	runner.EXPECT().RunEnv(mock.Anything, root, mock.Anything, "forge-factory", "sync").
 		RunAndReturn(record("sync")).Once()
-	runner.EXPECT().RunEnv(mock.Anything, "/work", mock.Anything, "forge-factory", "lock").
+	runner.EXPECT().RunEnv(mock.Anything, root, mock.Anything, "forge-factory", "lock").
 		RunAndReturn(record("lock")).Once()
-	runner.EXPECT().RunEnv(mock.Anything, "/work/golden-rust", mock.Anything, "forge", "test-all").
+	runner.EXPECT().RunEnv(mock.Anything, filepath.Join(root, "golden-rust"), mock.Anything, "forge", "test-all").
 		RunAndReturn(record("target")).Once()
 
-	out, err := compute(t, runner, &stubHarvester{}, everyCheckoutHasAnEnvrc(t), gitadaptermock.NewMockGit(t)).Run(context.Background(), citypes.RunInput{
-		Root:    "/work",
+	out, err := compute(t, runner, &stubHarvester{}, fsadapter.New(), gitadaptermock.NewMockGit(t)).Run(context.Background(), citypes.RunInput{
+		Root:    root,
 		Sync:    true,
 		Targets: []citypes.Target{{Alias: "build", Binary: "forge", Args: []string{"test-all"}, In: []string{"golden-rust"}}},
 	})
@@ -261,13 +263,43 @@ func TestSyncConvergesTheWorkspaceBeforeAnyTarget(t *testing.T) {
 		"manifests first, then the closure, then the build")
 }
 
-func TestAFailingConvergenceFailsTheRunAndStopsIt(t *testing.T) {
+func TestASyncThatChangesAFileOfTheRevisionStopsBeforeTheFirstTarget(t *testing.T) {
+	root := t.TempDir()
+	lockFile := filepath.Join(root, "Cargo.lock")
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".forge"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".forge", "dependency-locks.json"),
+		[]byte(`{"version":1,"locks":[{"path":"Cargo.lock"}]}`), 0o600))
+	require.NoError(t, os.WriteFile(lockFile, []byte("a library in its old version\n"), 0o600))
+
 	runner := execadaptermock.NewMockRunner(t)
-	runner.EXPECT().RunEnv(mock.Anything, "/work", mock.Anything, "forge-factory", "sync").
+	runner.EXPECT().RunEnv(mock.Anything, root, mock.Anything, "forge-factory", "sync").Return(passing(), nil).Once()
+	runner.EXPECT().RunEnv(mock.Anything, root, mock.Anything, "forge-factory", "lock").
+		RunAndReturn(func(context.Context, string, map[string]string, string, ...string) (execadapter.Result, error) {
+			return passing(), os.WriteFile(lockFile, []byte("a library in its new version\n"), 0o600)
+		}).Once()
+
+	out, err := compute(t, runner, &stubHarvester{}, fsadapter.New(), gitadaptermock.NewMockGit(t)).Run(context.Background(), citypes.RunInput{
+		Root:     root,
+		Revision: "abc123",
+		Sync:     true,
+		Targets:  []citypes.Target{{Alias: "build", Binary: "forge", Args: []string{"test-all"}, In: []string{"golden-rust"}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, citypes.StatusFailed, out.Status)
+	require.Contains(t, out.Message, "files that revision abc123 names")
+	require.Contains(t, out.Message, "\nCargo.lock changed from ")
+	require.Contains(t, out.Message, "run forge-factory lock before forge-ci apply")
+}
+
+func TestAFailingConvergenceFailsTheRunAndStopsIt(t *testing.T) {
+	root := t.TempDir()
+
+	runner := execadaptermock.NewMockRunner(t)
+	runner.EXPECT().RunEnv(mock.Anything, root, mock.Anything, "forge-factory", "sync").
 		Return(execadapter.Result{ExitCode: 1, Stderr: "no engine is registered\n"}, nil).Once()
 
-	out, err := compute(t, runner, &stubHarvester{}, everyCheckoutHasAnEnvrc(t), gitadaptermock.NewMockGit(t)).Run(context.Background(), citypes.RunInput{
-		Root:    "/work",
+	out, err := compute(t, runner, &stubHarvester{}, fsadapter.New(), gitadaptermock.NewMockGit(t)).Run(context.Background(), citypes.RunInput{
+		Root:    root,
 		Sync:    true,
 		Targets: []citypes.Target{{Alias: "build", Binary: "forge", Args: []string{"test-all"}, In: []string{"golden-rust"}}},
 	})

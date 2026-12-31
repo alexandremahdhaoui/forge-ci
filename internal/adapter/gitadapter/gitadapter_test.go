@@ -218,6 +218,7 @@ func TestADirtyWorktreeHashesItsContent(t *testing.T) {
 		r := execadaptermock.NewMockRunner(t)
 		r.EXPECT().Run(mock.Anything, "/repo", "git", "status", "--porcelain", "--", ".").Return(ok(status), nil).Once()
 		r.EXPECT().Run(mock.Anything, "/repo", "git", "diff", "HEAD", "--", ".").Return(ok(diff), nil).Once()
+		r.EXPECT().Run(mock.Anything, "/repo", "git", "ls-files", "--others", "--exclude-standard", "-z", "--", ".").Return(ok(""), nil).Once()
 
 		got, err := gitadapter.New(r).WorktreeHash(context.Background(), "/repo")
 		require.NoError(t, err)
@@ -250,6 +251,21 @@ func TestWorktreeHashReportsBothFailures(t *testing.T) {
 	_, err = gitadapter.New(r2).WorktreeHash(context.Background(), "/repo")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "reading uncommitted changes in /repo")
+
+	r3 := execadaptermock.NewMockRunner(t)
+	r3.EXPECT().Run(mock.Anything, "/repo", "git", "status", "--porcelain", "--", ".").Return(ok("?? a.go\n"), nil).Twice()
+	r3.EXPECT().Run(mock.Anything, "/repo", "git", "diff", "HEAD", "--", ".").Return(ok(""), nil).Twice()
+	r3.EXPECT().Run(mock.Anything, "/repo", "git", "ls-files", "--others", "--exclude-standard", "-z", "--", ".").
+		Return(execadapter.Result{ExitCode: 128, Stderr: "fatal\n"}, nil).Once()
+	r3.EXPECT().Run(mock.Anything, "/repo", "git", "ls-files", "--others", "--exclude-standard", "-z", "--", ".").
+		Return(ok("a.go\x00"), nil).Once()
+
+	_, err = gitadapter.New(r3).WorktreeHash(context.Background(), "/repo")
+	require.ErrorContains(t, err, "listing the files of /repo that git does not hold")
+
+	_, err = gitadapter.New(r3).WorktreeHash(context.Background(), "/repo")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "reading a.go in /repo")
 }
 
 func TestStagedIsTrueWhenTheIndexHoldsAnything(t *testing.T) {
@@ -290,6 +306,16 @@ func TestLatestTagReadsOnlyItsOwnPrefix(t *testing.T) {
 	got, err := gitadapter.New(r).LatestTag(context.Background(), "/w/a", "forge")
 	require.NoError(t, err)
 	require.Equal(t, "v0.50.0", got, "the prefix is a namespace, not part of the version")
+}
+
+func TestLatestTagLeavesOutTheTagsThatTheCallerNames(t *testing.T) {
+	r := execadaptermock.NewMockRunner(t)
+	r.EXPECT().Run(mock.Anything, "/w/a", "git", "tag", "--sort=-v:refname", "--list", "forge-v[0-9]*").
+		Return(ok("forge-v0.51.0\nforge-v0.50.0\nforge-v0.49.0\n"), nil).Once()
+
+	got, err := gitadapter.New(r).LatestTag(context.Background(), "/w/a", "forge", "v0.51.0", "v0.50.0")
+	require.NoError(t, err)
+	require.Equal(t, "v0.49.0", got)
 }
 
 func TestSubjectsSinceReadsTheWholeHistoryWhenTheTagIsUnknown(t *testing.T) {
@@ -699,6 +725,75 @@ func TestWorktreeHashExcludesTheNamedPaths(t *testing.T) {
 	got, err := gitadapter.New(r).WorktreeHash(context.Background(), "/repo", "a.mod", "b.sum")
 	require.NoError(t, err)
 	require.Empty(t, got)
+}
+
+func TestAnotherContentOfAFileThatGitDoesNotHoldIsAnotherWorktree(t *testing.T) {
+	stripIdentity(t)
+
+	g := gitadapter.New(execadapter.New())
+	dir := t.TempDir()
+
+	require.NoError(t, g.Init(t.Context(), dir))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("ignored\n"), 0o600))
+	require.NoError(t, g.Add(t.Context(), dir, ".gitignore"))
+	require.NoError(t, g.Commit(t.Context(), dir, "first"))
+
+	hash := func(exclude ...string) string {
+		t.Helper()
+
+		got, err := g.WorktreeHash(t.Context(), dir, exclude...)
+		require.NoError(t, err)
+
+		return got
+	}
+
+	name := filepath.Join(dir, "a new file.txt")
+	require.NoError(t, os.WriteFile(name, []byte("one\n"), 0o600))
+	require.NoError(t, os.Symlink("a file that is not there", filepath.Join(dir, "link")))
+	one := hash()
+	require.Equal(t, one, hash())
+
+	require.NoError(t, os.WriteFile(name, []byte("two\n"), 0o600))
+	two := hash()
+	require.NotEqual(t, one, two)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ignored"), []byte("three\n"), 0o600))
+	require.Equal(t, two, hash())
+	require.Empty(t, hash("a new file.txt", "link"))
+}
+
+func TestTheCommitsAfterACommitAreCounted(t *testing.T) {
+	r := execadaptermock.NewMockRunner(t)
+	for _, answer := range []execadapter.Result{ok("3\n"), ok("many\n"), {ExitCode: 128, Stderr: "fatal\n"}} {
+		r.EXPECT().Run(mock.Anything, "/repo", "git", "rev-list", "--count", "abc..HEAD").Return(answer, nil).Once()
+	}
+
+	count, err := gitadapter.New(r).CommitsSince(t.Context(), "/repo", "abc")
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+
+	for range 2 {
+		_, err = gitadapter.New(r).CommitsSince(t.Context(), "/repo", "abc")
+		require.ErrorContains(t, err, "counting the commits after abc")
+	}
+}
+
+func TestTheCommitterIsThePersonThatGitKnows(t *testing.T) {
+	r := execadaptermock.NewMockRunner(t)
+	for _, answer := range []execadapter.Result{
+		ok("Ada Lovelace <ada@example.com> 1700000000 +0100\n"), ok("nobody\n"), {ExitCode: 128, Stderr: "fatal: empty ident name\n"},
+	} {
+		r.EXPECT().Run(mock.Anything, "/repo", "git", "var", "GIT_COMMITTER_IDENT").Return(answer, nil).Once()
+	}
+
+	person, err := gitadapter.New(r).Committer(t.Context(), "/repo")
+	require.NoError(t, err)
+	require.Equal(t, "Ada Lovelace <ada@example.com>", person)
+
+	for range 2 {
+		_, err = gitadapter.New(r).Committer(t.Context(), "/repo")
+		require.ErrorContains(t, err, "reading the name of the person from git")
+	}
 }
 
 func TestShowTellsAFileThatACommitDoesNotHoldFromAFailure(t *testing.T) {

@@ -51,6 +51,12 @@ something nobody can reproduce.
 A tag that already exists is refused rather than moved, because a moved tag changes
 what a consumer already pinned.
 
+A public release never gets another file. When the release exists, the engine
+compares the digest of each program with the file of the same name in the release.
+When a digest differs, the engine publishes nothing and names each file with both
+digests. The log names each file that this run built and that the release does not
+hold.
+
 What uploads: every binary the runs built for a platform, read from the fields
 its record carries - the engine that built it said which OS and architecture,
 and the asset is named <name>_<os>_<arch> from those fields, never parsed from

@@ -20,7 +20,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
@@ -39,11 +44,13 @@ type Git interface {
 	HeadSHA(ctx context.Context, dir string) (string, error)
 	RemoteSHA(ctx context.Context, url, ref string) (string, error)
 	Staged(ctx context.Context, dir string, paths ...string) (bool, error)
-	LatestTag(ctx context.Context, dir, prefix string) (string, error)
+	LatestTag(ctx context.Context, dir, prefix string, without ...string) (string, error)
 	SubjectsSince(ctx context.Context, dir, tag string) ([]string, error)
 	WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error)
 	ChangedFiles(ctx context.Context, dir string, exclude ...string) ([]string, error)
 	Show(ctx context.Context, dir, revision, file string) (content string, found bool, err error)
+	CommitsSince(ctx context.Context, dir, sha string) (int, error)
+	Committer(ctx context.Context, dir string) (string, error)
 	TreeHash(ctx context.Context, dir string, ignore ...string) (string, error)
 	Tag(ctx context.Context, dir, tag, sha string) error
 	TagAt(ctx context.Context, dir, tag string) (string, bool, error)
@@ -238,6 +245,90 @@ func (g *CLI) Show(ctx context.Context, dir, revision, file string) (string, boo
 	return "", false, fmt.Errorf("%s: git exited %d: %s", what, res.ExitCode, strings.TrimSpace(res.Stderr))
 }
 
+func (g *CLI) CommitsSince(ctx context.Context, dir, sha string) (int, error) {
+	res, err := g.run(ctx, dir, "counting the commits after "+sha, "rev-list", "--count", sha+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := strconv.Atoi(strings.TrimSpace(res.Stdout))
+	if err != nil {
+		return 0, fmt.Errorf("counting the commits after %s in %s: %w", sha, dir, err)
+	}
+
+	return count, nil
+}
+
+func (g *CLI) Committer(ctx context.Context, dir string) (string, error) {
+	res, err := g.run(ctx, dir, "reading the name of the person from git", "var", "GIT_COMMITTER_IDENT")
+	if err != nil {
+		return "", err
+	}
+
+	name, mail, found := strings.Cut(res.Stdout, " <")
+	address, _, closed := strings.Cut(mail, ">")
+
+	if !found || !closed || name == "" {
+		return "", fmt.Errorf("reading the name of the person from git: git answered %q", strings.TrimSpace(res.Stdout))
+	}
+
+	return name + " <" + address + ">", nil
+}
+
+func (g *CLI) hashUntracked(ctx context.Context, dir string, pathspec []string, into io.Writer) error {
+	listed, err := g.run(ctx, dir, "listing the files of "+dir+" that git does not hold",
+		append([]string{"ls-files", "--others", "--exclude-standard", "-z"}, pathspec...)...)
+	if err != nil {
+		return err
+	}
+
+	for name := range strings.SplitSeq(strings.TrimSuffix(listed.Stdout, "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+
+		if err := hashFile(filepath.Join(dir, name), name, into); err != nil {
+			return fmt.Errorf("reading %s in %s, which git does not hold: %w", name, dir, err)
+		}
+	}
+
+	return nil
+}
+
+func hashFile(file, name string, into io.Writer) error {
+	info, err := os.Lstat(file)
+	if err != nil {
+		return err
+	}
+
+	if _, err := fmt.Fprintf(into, "\n%q %s %d\n", name, info.Mode(), info.Size()); err != nil {
+		return err
+	}
+
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(file)
+		if err != nil {
+			return err
+		}
+
+		_, err = io.WriteString(into, target)
+
+		return err
+	case !info.Mode().IsRegular():
+		return nil
+	}
+
+	content, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+
+	_, err = io.Copy(into, content)
+
+	return errors.Join(err, content.Close())
+}
+
 func (g *CLI) WorktreeHash(ctx context.Context, dir string, exclude ...string) (string, error) {
 	pathspec := allBut(exclude)
 
@@ -259,12 +350,17 @@ func (g *CLI) WorktreeHash(ctx context.Context, dir string, exclude ...string) (
 		return "", err
 	}
 
-	sum := sha256.Sum256([]byte(status.Stdout + "\n" + diff.Stdout))
+	hash := sha256.New()
+	_, _ = fmt.Fprint(hash, status.Stdout, "\n", diff.Stdout)
 
-	return hex.EncodeToString(sum[:])[:12], nil
+	if err := g.hashUntracked(ctx, dir, pathspec, hash); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(hash.Sum(nil))[:12], nil
 }
 
-func (g *CLI) LatestTag(ctx context.Context, dir, prefix string) (string, error) {
+func (g *CLI) LatestTag(ctx context.Context, dir, prefix string, without ...string) (string, error) {
 	pattern := "v[0-9]*"
 	if prefix != "" {
 		pattern = prefix + "-v[0-9]*"
@@ -287,7 +383,7 @@ func (g *CLI) LatestTag(ctx context.Context, dir, prefix string) (string, error)
 			tag = rest
 		}
 
-		if citypes.SemverTag.MatchString(tag) {
+		if citypes.SemverTag.MatchString(tag) && !slices.Contains(without, tag) {
 			return tag, nil
 		}
 	}
@@ -511,10 +607,19 @@ func (g *CLI) Branch(ctx context.Context, dir string) (string, error) {
 
 	name := strings.TrimSpace(res.Stdout)
 	if name == "HEAD" {
-		return "", nil
+		return g.defaultBranchOfTheRemote(ctx, dir)
 	}
 
 	return name, nil
+}
+
+func (g *CLI) defaultBranchOfTheRemote(ctx context.Context, dir string) (string, error) {
+	res, err := g.runner.Run(ctx, dir, "git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", fmt.Errorf("reading the default branch of the remote of %s: %w", dir, err)
+	}
+
+	return strings.TrimPrefix(strings.TrimSpace(res.Stdout), "origin/"), nil
 }
 
 func (g *CLI) Push(ctx context.Context, dir, branch string) error {

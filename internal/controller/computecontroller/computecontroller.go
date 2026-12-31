@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/factoryadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/forgeadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
@@ -101,6 +102,11 @@ func (c *Controller) Run(ctx context.Context, in citypes.RunInput) (citypes.RunO
 	}
 
 	if in.Sync {
+		before, err := factoryadapter.Read(ctx, c.fs, c.git.Show, in.Root, nil)
+		if err != nil {
+			return citypes.RunOutput{}, fmt.Errorf("converging the workspace: %w", err)
+		}
+
 		for _, verb := range []string{"sync", "lock"} {
 			res, err := c.runner.RunEnv(ctx, in.Root, env, "forge-factory", verb)
 			if err != nil {
@@ -116,6 +122,20 @@ func (c *Controller) Run(ctx context.Context, in citypes.RunInput) (citypes.RunO
 
 				return out, nil
 			}
+		}
+
+		after, err := factoryadapter.Read(ctx, c.fs, c.git.Show, in.Root, nil)
+		if err != nil {
+			return citypes.RunOutput{}, fmt.Errorf("converging the workspace: %w", err)
+		}
+
+		if changed := after.ChangesSince(before.Files); changed != "" {
+			out.Status = citypes.StatusFailed
+			out.Message = fmt.Sprintf("forge-factory sync and lock changed files that revision %s names, so no target ran. "+
+				"run forge-factory lock before forge-ci apply\n%s", in.Revision, changed)
+			out.Output = tail(log.String(), limit)
+
+			return out, nil
 		}
 	}
 

@@ -322,3 +322,9 @@ func TestAnArtifactEngineListsTheSubstagesItPublishes(t *testing.T) {
 		require.NoError(t, p.Validate())
 	}
 }
+
+func TestTheKindOfTheLockFilesIsRefusedWithTheLineToDelete(t *testing.T) {
+	p := base()
+	p.Engines[1].Spec = map[string]any{"kinds": []any{"dependency-lock"}}
+	requireInvalid(t, p, `engines[1] (st): spec.kinds names dependency-lock; delete this entry, because forge-ci always keeps the lock files`)
+}

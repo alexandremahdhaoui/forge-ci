@@ -17,11 +17,15 @@ package clidriver_test
 import (
 	"bytes"
 	"context"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/driver/clidriver"
+	"github.com/alexandremahdhaoui/forge-ci/internal/mocks/clidrivermock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,11 +80,48 @@ func TestReleasePassesEveryFlagThrough(t *testing.T) {
 	assert.Equal(t, []string{"a-repo", "o/r", "v0.2.0", "abc"}, fake.publishArgs)
 	assert.Contains(t, out.String(), "http://releases/1")
 
-	// The credential is named by a flag and read nowhere else. This is the
-	// whole difference from shelling out to a CLI that takes whatever token
-	// the host happens to carry.
 	assert.Equal(t, "A_TOKEN", fake.tokenEnv)
 	assert.Equal(t, "http://fake", fake.base)
+}
+
+func TestAPersonGivesAReleaseUpByItsTag(t *testing.T) {
+	t.Parallel()
+
+	file := write(t, minimal)
+	out := &bytes.Buffer{}
+
+	r := clidrivermock.NewMockReconciler(t)
+	r.EXPECT().Abandon(mock.Anything, mock.Anything, filepath.Dir(file), "v0.73.0").
+		Return("Ada gave release v0.73.0 up", nil).Once()
+
+	require.NoError(t, clidriver.New(out, r).
+		Run(t.Context(), []string{"release", "--abandon", "v0.73.0", "--config", file}))
+	assert.Equal(t, "Ada gave release v0.73.0 up\n", out.String())
+}
+
+func TestTheFlagsThatGiveAReleaseUpAndThatPublishOneDoNotMix(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"release", "--abandon", "v0.73.0", "--tag", "v0.73.0"},
+		{"release", "--root", "a-directory", "--tag", "v0.73.0"},
+	} {
+		require.ErrorIs(t, clidriver.New(&bytes.Buffer{}, nil).Run(t.Context(), args), clidriver.ErrUsage)
+	}
+}
+
+func TestTheCommitsThatWaitStandInTheLastLineOfTheReport(t *testing.T) {
+	t.Parallel()
+
+	report := passingReport()
+	report.Waiting = "newer commits that wait for the next run: 2 (golden-go 2)"
+
+	r := clidrivermock.NewMockReconciler(t)
+	r.EXPECT().Apply(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(report, nil).Once()
+
+	out := &bytes.Buffer{}
+	require.NoError(t, clidriver.New(out, r).Run(t.Context(), []string{"apply", "--config", write(t, minimal)}))
+	require.True(t, strings.HasSuffix(out.String(), "\n"+report.Waiting+"\n"), out.String())
 }
 
 func TestReleaseSaysWhenNothingIsWired(t *testing.T) {

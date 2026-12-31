@@ -90,6 +90,10 @@ func (c *Controller) Poll(ctx context.Context, spec map[string]any) (citypes.Tri
 		parts = append(parts, fmt.Sprintf("%s=%s+%s", dir, sha, worktree))
 	}
 
+	for path, digest := range record.Files {
+		parts = append(parts, "file "+path+"="+digest)
+	}
+
 	sort.Strings(parts)
 
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))

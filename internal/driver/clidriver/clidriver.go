@@ -54,6 +54,7 @@ type Reconciler interface {
 	Apply(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)
 	Status(context.Context, config.Pipeline, string) (reconcilecontroller.Report, error)
 	Poll(context.Context, config.Pipeline, string) (citypes.TriggerOutput, error)
+	Abandon(ctx context.Context, p config.Pipeline, root, tag string) (string, error)
 }
 
 type Publisher interface {
@@ -240,26 +241,27 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 		Revision: *revision,
 	}
 
-	p, err := Load(*path)
+	p, abs, err := loadAt(*path, *root)
+
+	return p, abs, opts, err
+}
+
+func loadAt(path, root string) (config.Pipeline, string, error) {
+	p, err := Load(path)
 	if err != nil {
-		return config.Pipeline{}, "", opts, err
+		return config.Pipeline{}, "", err
 	}
 
-	if *root == "" {
-		abs, err := filepath.Abs(*path)
-		if err != nil {
-			return config.Pipeline{}, "", opts, fmt.Errorf("resolving %s: %w", *path, err)
-		}
-
-		*root = filepath.Dir(abs)
+	if root == "" {
+		root = filepath.Dir(path)
 	}
 
-	abs, err := filepath.Abs(*root)
+	abs, err := filepath.Abs(root)
 	if err != nil {
-		return config.Pipeline{}, "", opts, fmt.Errorf("resolving %s: %w", *root, err)
+		return config.Pipeline{}, "", fmt.Errorf("resolving %s: %w", root, err)
 	}
 
-	return p, abs, opts, nil
+	return p, abs, nil
 }
 
 func (d *Driver) reportOf(
@@ -403,6 +405,10 @@ func render(report reconcilecontroller.Report, outputIsInTheLog bool) string {
 		}
 
 		fmt.Fprintln(&b)
+	}
+
+	if report.Waiting != "" {
+		fmt.Fprintln(&b, report.Waiting)
 	}
 
 	return b.String()

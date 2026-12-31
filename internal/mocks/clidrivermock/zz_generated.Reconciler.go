@@ -49,6 +49,84 @@ func (_m *MockReconciler) EXPECT() *MockReconciler_Expecter {
 	return &MockReconciler_Expecter{mock: &_m.Mock}
 }
 
+// Abandon provides a mock function for the type MockReconciler
+func (_mock *MockReconciler) Abandon(ctx context.Context, p config.Pipeline, root string, tag string) (string, error) {
+	ret := _mock.Called(ctx, p, root, tag)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Abandon")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, string) (string, error)); ok {
+		return returnFunc(ctx, p, root, tag)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, string) string); ok {
+		r0 = returnFunc(ctx, p, root, tag)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, config.Pipeline, string, string) error); ok {
+		r1 = returnFunc(ctx, p, root, tag)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockReconciler_Abandon_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Abandon'
+type MockReconciler_Abandon_Call struct {
+	*mock.Call
+}
+
+// Abandon is a helper method to define mock.On call
+//   - ctx context.Context
+//   - p config.Pipeline
+//   - root string
+//   - tag string
+func (_e *MockReconciler_Expecter) Abandon(ctx any, p any, root any, tag any) *MockReconciler_Abandon_Call {
+	return &MockReconciler_Abandon_Call{Call: _e.mock.On("Abandon", ctx, p, root, tag)}
+}
+
+func (_c *MockReconciler_Abandon_Call) Run(run func(ctx context.Context, p config.Pipeline, root string, tag string)) *MockReconciler_Abandon_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 config.Pipeline
+		if args[1] != nil {
+			arg1 = args[1].(config.Pipeline)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockReconciler_Abandon_Call) Return(s string, err error) *MockReconciler_Abandon_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockReconciler_Abandon_Call) RunAndReturn(run func(ctx context.Context, p config.Pipeline, root string, tag string) (string, error)) *MockReconciler_Abandon_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Apply provides a mock function for the type MockReconciler
 func (_mock *MockReconciler) Apply(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options) (reconcilecontroller.Report, error) {
 	ret := _mock.Called(context1, pipeline, s, options)

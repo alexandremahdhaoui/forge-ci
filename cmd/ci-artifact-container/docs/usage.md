@@ -60,6 +60,15 @@ The tag is the version, with the factory's prefix in front of it when it has one
 Nothing else is pinnable: spec.movingTags names convenience tags like "latest"
 that point at the same index and move on every release.
 
+A version tag never gets another image. The engine reads the digest of the version
+tag before it pushes. When the tag exists with another digest, the engine pushes
+nothing and names both digests. Two different images under one version are refused
+in the same way.
+
+Only the status 404 of the registry says that a version tag is free. A registry can
+answer with another status for an image name that nobody pushed yet. The engine then
+pushes nothing, and the error names the status.
+
 There is no daemon, no CLI and no docker login. go-containerregistry speaks the
 registry HTTP API directly and the auth handshake is part of the push, with the
 token named by spec.tokenEnv - GITHUB_TOKEN by default, which GitHub Actions

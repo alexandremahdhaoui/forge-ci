@@ -18,38 +18,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
-// One stage as a job of its own.
-//
-// A compute engine may render the stages phase as one job per stage, or one
-// per substage. Each of those jobs is an apply narrowed by --stage and
-// --substage, and each carries on from the run records the jobs before it
-// wrote: a substage job reads nothing but the evaluation, and any stage job
-// asks the promotion of the stage in front over the records that stage's
-// substages left. A job asked to run before those records exist refuses, by
-// name, rather than running out of order.
-
 var (
-	// ErrUnknownStage is a stage or substage name the pipeline does not
-	// declare.
-	ErrUnknownStage = errors.New("the pipeline declares no such stage")
-
-	// ErrStageOutOfOrder is a stage job asked to run before the stage in
-	// front of it has a green record.
+	ErrUnknownStage    = errors.New("the pipeline declares no such stage")
 	ErrStageOutOfOrder = errors.New("the stage before this one has no green record; run it first")
-
-	// ErrStageIncomplete is a promotion asked over a stage whose substages
-	// have not all recorded a run.
 	ErrStageIncomplete = errors.New("a substage of this stage has no run record; run it first")
 )
 
-// applyNamedStage runs the one stage or substage the options name, under
-// the decision the evaluate phase recorded.
 func (c *Controller) applyNamedStage(
 	ctx context.Context,
 	p config.Pipeline,
@@ -84,11 +65,8 @@ func (c *Controller) applyNamedStage(
 	if at > 0 {
 		before := p.Stages[at-1]
 
-		rec, err := c.promoteRecorded(ctx, index, before, revision)
+		rec, err := c.promoteRecorded(ctx, p, index, before, revision, decision.versionOfTheRuns())
 
-		// A substage of the stage in front with no record has not run, which
-		// is this job arriving early rather than the stage having failed.
-		// Both are true and the caller wants the first one.
 		if errors.Is(err, ErrStageIncomplete) {
 			return Report{}, fmt.Errorf("%w: stage %q before %q: %w",
 				ErrStageOutOfOrder, before.Name, stage.Name, err)
@@ -104,10 +82,10 @@ func (c *Controller) applyNamedStage(
 		}
 	}
 
-	var carried []forge.Artifact
+	var carried map[string][]forge.Artifact
 
 	if at > 0 {
-		carried, err = c.carryForward(ctx, index, revision, root, p.Stages[:at], usesOf(index, stage), hasArtifactEngine(index, stage))
+		carried, err = c.carryForward(ctx, p, index, revision, decision.versionOfTheRuns(), root, p.Stages[:at], usesOf(index, stage), hasArtifactEngine(index, stage))
 		if err != nil {
 			return Report{}, fmt.Errorf("carrying what the stages before %q built: %w", stage.Name, err)
 		}
@@ -129,7 +107,11 @@ func (c *Controller) applyNamedStage(
 	report.Stages = []StageReport{stageReport}
 	report.Released = append(report.Released, stageReport.Released...)
 
-	return report, nil
+	if publishes(p, index, stage) {
+		report.Waiting, err = c.finishRelease(ctx, p, index, revision)
+	}
+
+	return report, err
 }
 
 func (c *Controller) withRecords(ctx context.Context, index engineIndex, root, revision string, stages []config.Stage) (engineIndex, error) {
@@ -139,10 +121,10 @@ func (c *Controller) withRecords(ctx context.Context, index engineIndex, root, r
 	}
 
 	index.recordRoot = root
-	index.records = map[string]citypes.Run{}
+	index.records = map[string]recordedRun{}
 
 	for _, kept := range records {
-		index.records[runKey(revision, kept.Run.Stage, kept.Run.Substage)] = kept.Run
+		c.remember(index, kept.Run)
 
 		if index.withoutState {
 			continue
@@ -156,9 +138,6 @@ func (c *Controller) withRecords(ctx context.Context, index engineIndex, root, r
 	return index, nil
 }
 
-// applyOneSubstage runs one substage and its gates, and reports it as the
-// stage's only run: passed with its gates satisfied means this job is
-// green, and nothing more is decided here.
 func (c *Controller) applyOneSubstage(
 	ctx context.Context,
 	p config.Pipeline,
@@ -168,7 +147,7 @@ func (c *Controller) applyOneSubstage(
 	revision citypes.Revision,
 	decision releaseDecision,
 	root string,
-	carried []forge.Artifact,
+	carried map[string][]forge.Artifact,
 ) (StageReport, error) {
 	for _, sub := range stage.Substages {
 		if sub.Name != name {
@@ -177,14 +156,18 @@ func (c *Controller) applyOneSubstage(
 
 		var siblings []citypes.Run
 
-		for _, needed := range sub.Needs {
-			run, err := c.getRun(ctx, index, runKey(revision.ID, stage.Name, needed))
+		for _, needed := range stage.Substages {
+			if !slices.Contains(sub.Needs, needed.Name) {
+				continue
+			}
+
+			run, err := c.runToReadFrom(ctx, p, index, stage, needed, revision.ID, decision.versionOfTheRuns())
 			if err != nil {
 				return StageReport{}, err
 			}
 
 			if run != nil {
-				siblings = append(siblings, *run)
+				siblings = append(siblings, run.Run)
 			}
 		}
 
@@ -216,19 +199,18 @@ func (c *Controller) applyOneSubstage(
 	return StageReport{}, fmt.Errorf("%w: substage %q of stage %q", ErrUnknownStage, name, stage.Name)
 }
 
-// promoteRecorded asks the stage's promotion over the run every substage
-// recorded. A substage with no record has not run yet, and a promotion over
-// a stage half run would be a promotion over nothing.
 func (c *Controller) promoteRecorded(
 	ctx context.Context,
+	p config.Pipeline,
 	index engineIndex,
 	stage config.Stage,
 	revision citypes.Revision,
+	version string,
 ) (StageReport, error) {
 	report := StageReport{Name: stage.Name, Runs: make([]citypes.Run, 0, len(stage.Substages))}
 
 	for _, sub := range stage.Substages {
-		run, err := c.getRun(ctx, index, runKey(revision.ID, stage.Name, sub.Name))
+		run, err := c.runThatCounts(ctx, p, index, stage, sub, revision.ID, version)
 		if err != nil {
 			return StageReport{}, err
 		}
@@ -237,7 +219,7 @@ func (c *Controller) promoteRecorded(
 			return StageReport{}, fmt.Errorf("%w: substage %q of stage %q", ErrStageIncomplete, sub.Name, stage.Name)
 		}
 
-		report.Runs = append(report.Runs, *run)
+		report.Runs = append(report.Runs, run.Run)
 		report.Reused++
 	}
 

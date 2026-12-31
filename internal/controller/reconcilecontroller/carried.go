@@ -22,43 +22,17 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
-// What one stage builds, the stage after it reads.
-//
-// A whole apply gets that for nothing: every stage runs in one process on
-// one disk, so a file the build stage wrote is still where it wrote it when
-// the stage after it looks. Stages in jobs of their own are not. Each one is
-// a fresh clone carrying nothing but its checkout, and forge-self run 35
-// died exactly there: the package stage's glob over the cross-built
-// executables matched nothing, because the executables had never left the
-// runner that built them.
-//
-// The door out already exists - put keeps what a run built, get brings it
-// back - and it had only ever been opened for the release. This opens it for
-// every stage that runs after another.
-
-// carryForward brings back what the stages before this one built, so a
-// stage job reads its predecessors' files whether or not this machine wrote
-// them, and answers the records with the locations they came back to - which
-// is what a substage that publishes is handed.
-//
-// A substage with no record has not run, which a promotion tolerant of
-// failure allows, and it is skipped rather than refused: whether this stage
-// may run at all was decided by the ordering check before this.
-//
-// uses restricts what comes back to the <stage>/<substage> pairs named;
-// nil brings back everything every earlier stage built. The pairs come
-// from the substages about to run: a stage whose every substage declared
-// what it reads carries only that, and one where any substage declared
-// nothing carries all of it, because that substage may read anything.
 func (c *Controller) carryForward(
 	ctx context.Context,
+	p config.Pipeline,
 	index engineIndex,
 	revision citypes.Revision,
+	version string,
 	root string,
 	before []config.Stage,
 	uses []string,
 	inPlace bool,
-) ([]forge.Artifact, error) {
+) (map[string][]forge.Artifact, error) {
 	stages := make([]StageReport, 0, len(before))
 
 	for _, stage := range before {
@@ -69,7 +43,7 @@ func (c *Controller) carryForward(
 				continue
 			}
 
-			run, err := c.getRun(ctx, index, runKey(revision.ID, stage.Name, sub.Name))
+			run, err := c.runToReadFrom(ctx, p, index, stage, sub, revision.ID, version)
 			if err != nil {
 				return nil, err
 			}
@@ -78,7 +52,7 @@ func (c *Controller) carryForward(
 				continue
 			}
 
-			report.Runs = append(report.Runs, *run)
+			report.Runs = append(report.Runs, run.Run)
 		}
 
 		if len(report.Runs) > 0 {
@@ -86,15 +60,22 @@ func (c *Controller) carryForward(
 		}
 	}
 
-	if len(stages) == 0 {
-		return nil, nil
+	carried := map[string][]forge.Artifact{}
+
+	for _, stage := range stages {
+		for _, run := range stage.Runs {
+			files, err := c.restoreArtifacts(ctx, index, revision.ID, root, []StageReport{{Name: stage.Name, Runs: []citypes.Run{run}}}, inPlace)
+			if err != nil {
+				return nil, err
+			}
+
+			carried[stage.Name+"/"+run.Substage] = files
+		}
 	}
 
-	return c.restoreArtifacts(ctx, index, revision.ID, root, stages, inPlace)
+	return carried, nil
 }
 
-// usesOf is what a stage's substages declared they read: the union of
-// their uses, or nil when any of them declared none.
 func usesOf(index engineIndex, stage config.Stage) []string {
 	out := []string{}
 	readsOnlyWhatItLists := hasArtifactEngine(index, stage)

@@ -42,9 +42,13 @@ func TestALaterPhaseRunsOnTheRevisionItWasGiven(t *testing.T) {
 	require.ErrorIs(t, err, reconcilecontroller.ErrNoEvaluation,
 		"without the revision, the phase asks for a record this run never wrote")
 
-	stages, err := moved.Apply(context.Background(), p, "/work", reconcilecontroller.Options{
-		Phase: reconcilecontroller.PhaseStages, Revision: evaluate.Revision.ID,
-	})
+	bound := reconcilecontroller.Options{Phase: reconcilecontroller.PhaseStages, Revision: evaluate.Revision.ID}
+
+	_, err = moved.Apply(context.Background(), p, "/work", bound)
+	require.ErrorIs(t, err, reconcilecontroller.ErrAnotherWorkspace)
+	require.Empty(t, f.published)
+
+	stages, err := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).Apply(context.Background(), p, "/work", bound)
 	require.NoError(t, err)
 	require.Equal(t, evaluate.Revision.ID, stages.Revision.ID)
 	require.Equal(t, evaluate.Version, stages.Version)
@@ -72,7 +76,7 @@ func TestARecordForAnotherRevisionRefuses(t *testing.T) {
 	require.ErrorIs(t, err, reconcilecontroller.ErrRevisionMismatch)
 }
 
-func TestADecisionWithNoRevisionStillResolvesLocally(t *testing.T) {
+func TestADecisionWithoutARevisionIsRefused(t *testing.T) {
 	f := newFakeEngines(t)
 	p := releasingPipeline()
 	c := reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock())
@@ -84,9 +88,9 @@ func TestADecisionWithNoRevisionStillResolvesLocally(t *testing.T) {
 
 	f.stripEvaluationRevision(t, evaluate.Revision.ID)
 
-	stages, err := c.Apply(context.Background(), p, "/work", reconcilecontroller.Options{
+	_, err = c.Apply(context.Background(), p, "/work", reconcilecontroller.Options{
 		Phase: reconcilecontroller.PhaseStages, Revision: evaluate.Revision.ID,
 	})
-	require.NoError(t, err)
-	require.Equal(t, evaluate.Revision.ID, stages.Revision.ID)
+	require.ErrorIs(t, err, reconcilecontroller.ErrRevisionMismatch)
+	require.Empty(t, f.runInputs)
 }

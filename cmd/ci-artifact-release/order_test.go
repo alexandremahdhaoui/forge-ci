@@ -15,7 +15,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -148,7 +152,35 @@ func TestAMissingAssetTagsNothing(t *testing.T) {
 	require.Contains(t, err.Error(), "tool_linux_amd64")
 }
 
-func TestAFullyPublishedRevisionConvergesWithoutReadingAssets(t *testing.T) {
+func TestAFileThatThePublicReleaseDoesNotHoldGetsItsNameInTheLog(t *testing.T) {
+	root, in := releaseRoot(t, false)
+	dir := root + "/m"
+
+	var written bytes.Buffer
+
+	log.SetOutput(&written)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	git := gitadaptermock.NewMockGit(t)
+	git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
+	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("sha-m", true, nil).Once()
+
+	api := githubadaptermock.NewMockAPI(t)
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").
+		Return(githubadapter.Release{
+			HTMLURL: "http://rel/v0.2.0", TagName: "v0.2.0",
+			Assets: []githubadapter.Asset{{Name: "index.json", Digest: "sha256:" + digestOf("the index")}},
+		}, true, nil).Once()
+
+	out, err := publish(context.Background(), artifactcontroller.New(), git, api, in)
+	require.NoError(t, err)
+	require.False(t, out.Published)
+	require.Equal(t, "http://rel/v0.2.0", out.URL)
+	require.Contains(t, out.Reason, "converged")
+	require.Contains(t, written.String(), "the public release v0.2.0 does not hold the file tool_linux_amd64")
+}
+
+func TestAPublicFileThatIsNotOnThisDiskStopsTheComparisonWithItsName(t *testing.T) {
 	root, in := releaseRoot(t, false)
 	dir := root + "/m"
 
@@ -157,12 +189,57 @@ func TestAFullyPublishedRevisionConvergesWithoutReadingAssets(t *testing.T) {
 	git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("sha-m", true, nil).Once()
 
 	api := githubadaptermock.NewMockAPI(t)
-	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").
-		Return(githubadapter.Release{HTMLURL: "http://rel/v0.2.0"}, true, nil).Once()
+	api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{
+		Assets: []githubadapter.Asset{{Name: "tool_linux_amd64", Digest: "sha256:" + digestOf("bytes")}},
+	}, true, nil).Once()
 
-	out, err := publish(context.Background(), artifactcontroller.New(), git, api, in)
-	require.NoError(t, err)
-	require.False(t, out.Published)
-	require.Equal(t, "http://rel/v0.2.0", out.URL)
-	require.Contains(t, out.Reason, "converged")
+	_, err := publish(t.Context(), artifactcontroller.New(), git, api, in)
+	require.ErrorContains(t, err, "tool_linux_amd64")
+}
+
+func TestAPublicReleaseNeverGetsAnotherFile(t *testing.T) {
+	for name, one := range map[string]struct {
+		holds   string
+		refuses bool
+	}{
+		"the same bytes": {holds: "bytes"},
+		"other bytes":    {holds: "the bytes of the first build", refuses: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, in := releaseRoot(t, true)
+			dir := root + "/m"
+			held, built := digestOf(one.holds), digestOf("bytes")
+
+			git := gitadaptermock.NewMockGit(t)
+			git.EXPECT().HasRemote(mock.Anything, dir).Return(true, nil).Once()
+			git.EXPECT().RemoteTagAt(mock.Anything, dir, "v0.2.0").Return("sha-m", true, nil).Once()
+
+			api := githubadaptermock.NewMockAPI(t)
+			api.EXPECT().ReleaseByTag(mock.Anything, "o/r", "v0.2.0").Return(githubadapter.Release{
+				HTMLURL: "http://rel/v0.2.0",
+				Assets: []githubadapter.Asset{
+					{Name: "tool_linux_amd64", Digest: "sha256:" + held},
+					{Name: "index.json", Digest: "sha256:" + digestOf("an index with the time of the first run")},
+				},
+			}, true, nil).Once()
+
+			out, err := publish(t.Context(), artifactcontroller.New(), git, api, in)
+			if !one.refuses {
+				require.NoError(t, err)
+				require.Contains(t, out.Reason, "converged")
+
+				return
+			}
+
+			require.ErrorIs(t, err, errPublicRelease)
+			require.ErrorContains(t, err, "tool_linux_amd64: the release holds the digest "+held+", this run built "+built)
+			require.NotContains(t, err.Error(), "index.json")
+		})
+	}
+}
+
+func digestOf(content string) string {
+	sum := sha256.Sum256([]byte(content))
+
+	return hex.EncodeToString(sum[:])
 }

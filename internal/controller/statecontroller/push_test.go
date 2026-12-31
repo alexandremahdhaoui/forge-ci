@@ -194,3 +194,40 @@ func TestAnIdenticalRecordIgnoresSomebodyElsesStagedWork(t *testing.T) {
 	assert.Equal(t, head, gitRun(t, root, "rev-parse", "HEAD"),
 		"the payload did not change, so the engine had nothing to record")
 }
+
+func TestARecordOfAStoreThatStandsOnACommitReachesTheDefaultBranchOfTheRemote(t *testing.T) {
+	_, remote, _ := store(t)
+	root := filepath.Join(t.TempDir(), "fresh")
+
+	gitRun(t, "", "clone", "-q", remote, root)
+	gitRun(t, root, "checkout", "-q", "--detach", "HEAD")
+
+	other := filepath.Join(t.TempDir(), "other")
+	gitRun(t, "", "clone", "-q", remote, other)
+	require.NoError(t, os.WriteFile(filepath.Join(other, "theirs"), []byte("theirs\n"), 0o600))
+	gitRun(t, other, "add", "theirs")
+	gitRun(t, other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "theirs")
+	gitRun(t, other, "push", "-q", "origin", "main")
+
+	_, err := statecontroller.New(fsadapter.New(), gitadapter.New(execadapter.New())).Put(t.Context(), citypes.StatePutInput{
+		Kind: "revision", Key: "mine", Payload: `{"id":"mine"}`,
+		Spec: map[string]any{"path": root},
+	})
+	require.NoError(t, err)
+
+	assert.Contains(t, gitRun(t, remote, "show", "main:revisions/mine.json"), "mine")
+	assert.Contains(t, gitRun(t, remote, "show", "main:theirs"), "theirs")
+}
+
+func TestAStoreThatStandsOnACommitAndKnowsNoDefaultBranchRefusesToLoseARecord(t *testing.T) {
+	root, _, c := store(t)
+	gitRun(t, root, "checkout", "-q", "--detach", "HEAD")
+	gitRun(t, root, "remote", "set-head", "origin", "--delete")
+
+	_, err := c.Put(t.Context(), citypes.StatePutInput{
+		Kind: "revision", Key: "mine", Payload: `{"id":"mine"}`,
+		Spec: map[string]any{"path": root},
+	})
+	require.ErrorIs(t, err, statecontroller.ErrNoBranch)
+	require.ErrorContains(t, err, "remote set-head origin --auto")
+}

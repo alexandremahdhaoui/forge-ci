@@ -17,6 +17,7 @@ package containeradapter_test
 import (
 	"context"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -214,4 +215,20 @@ func TestAReferenceItCannotReadIsNamedInTheError(t *testing.T) {
 	err := (&containeradapter.Remote{}).Push(t.Context(), written(t, "amd64"), []string{"NOT A REF"}, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "NOT A REF")
+}
+
+func TestOnlyAMissingTagReadsAsEmpty(t *testing.T) {
+	t.Parallel()
+
+	refuses := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(refuses.Close)
+
+	held, err := (&containeradapter.Remote{}).Held(t.Context(), localRegistry(t)+"/forge:v0.50.0")
+	require.NoError(t, err)
+	require.Empty(t, held)
+
+	_, err = (&containeradapter.Remote{}).Held(t.Context(), strings.TrimPrefix(refuses.URL, "http://")+"/forge:v0.50.0")
+	require.ErrorContains(t, err, "the registry answered with the status 403, and only the status 404 says that the tag is free")
 }
