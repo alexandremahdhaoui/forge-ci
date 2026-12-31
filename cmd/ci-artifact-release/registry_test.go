@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,6 +33,7 @@ import (
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytest"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 )
 
 const (
@@ -201,7 +203,27 @@ func TestASignatureThatProvesNothingPublishesNothing(t *testing.T) {
 				sign(t, registry, first)
 				require.NoError(t, os.WriteFile(filepath.Join(root, "m/build/dist/tool_linux_amd64"), []byte("other"), 0o600))
 			},
-			want: "somebody changed one of them after the signature",
+			want: "tool tool for linux/amd64: the signed registry holds tool_linux_amd64 with 5 bytes and the digest sha256:" + digestOf("bytes") +
+				", this release holds tool_linux_amd64 with 5 bytes and the digest sha256:" + digestOf("other") + ". Number of differences: 1",
+		},
+		"a registry that signs a program of no release": {
+			change: func(t *testing.T, _, registry string) {
+				content, err := os.ReadFile(registry)
+				require.NoError(t, err)
+
+				var index registrytypes.Index
+				require.NoError(t, json.Unmarshal(content, &index))
+
+				index.Tools = append(index.Tools, registrytypes.Tool{Name: "of-the-image", Platforms: map[string]registrytypes.Platform{
+					"linux/amd64": {Asset: "of-the-image_linux_amd64", Digest: "sha256:1", Size: 7},
+				}})
+
+				content, err = json.Marshal(index)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(registry, content, 0o600))
+				sign(t, registry, first)
+			},
+			want: "tool of-the-image: the signed registry holds a program, this release holds nothing. Number of differences: 2",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

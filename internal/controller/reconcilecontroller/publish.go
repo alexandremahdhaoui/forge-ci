@@ -313,7 +313,7 @@ func (c *Controller) applyAfter(
 	carried map[string][]forge.Artifact,
 	siblings []citypes.Run,
 ) (citypes.Run, bool, citypes.ArtifactOutput, error) {
-	files, err := c.filesToPublish(ctx, index, stage, sub, revision.ID, root, carried, siblings)
+	files, err := c.filesToPublish(ctx, p, index, stage, sub, revision.ID, root, carried, siblings)
 	if err != nil {
 		return citypes.Run{}, false, citypes.ArtifactOutput{}, err
 	}
@@ -347,20 +347,30 @@ func filesOf(siblings []citypes.Run) string {
 }
 
 func (c *Controller) filesToPublish(
-	ctx context.Context, index engineIndex, stage config.Stage, sub config.Substage, revision, root string,
+	ctx context.Context, p config.Pipeline, index engineIndex, stage config.Stage, sub config.Substage, revision, root string,
 	carried map[string][]forge.Artifact, siblings []citypes.Run,
 ) ([]forge.Artifact, error) {
 	if !isArtifactEngine(index, sub.Engine) {
 		return nil, nil
 	}
 
+	signs := p.Signs(stage.Name)
+	published := p.PublishedAfter(stage.Name, sub.Engine)
+	staysHome := func(source string) bool { return signs && !slices.Contains(published, source) }
+
 	var files []forge.Artifact
 
 	for _, used := range slices.Compact(slices.Sorted(slices.Values(sub.Uses))) {
-		files = append(files, carried[used]...)
+		if !staysHome(used) {
+			files = append(files, carried[used]...)
+		}
 	}
 
-	built, err := c.restoreArtifacts(ctx, index, revision, root, []StageReport{{Name: stage.Name, Runs: siblings}}, true)
+	builders := slices.DeleteFunc(slices.Clone(siblings), func(sibling citypes.Run) bool {
+		return staysHome(stage.Name + "/" + sibling.Substage)
+	})
+
+	built, err := c.restoreArtifacts(ctx, index, revision, root, []StageReport{{Name: stage.Name, Runs: builders}}, true)
 
 	return append(files, built...), err
 }

@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/factoryadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
@@ -151,10 +153,38 @@ func (r registry) signed(revision string, build func(createdAt string) ([]byte, 
 	}
 
 	if !bytes.Equal(expected, index) {
-		return nil, fmt.Errorf("the signed registry %s does not name exactly the programs and the engines of this release, so somebody changed one of them after the signature", r.file)
+		return nil, fmt.Errorf("the signed registry %s does not fit this release: %w", r.file, firstDifference(written, expected))
 	}
 
 	return map[string][]byte{engineregistry.IndexFile: index, engineregistry.SignatureFile: signature}, nil
+}
+
+func firstDifference(signed registrytypes.Index, expected []byte) error {
+	var release registrytypes.Index
+	if err := json.Unmarshal(expected, &release); err != nil {
+		return fmt.Errorf("parsing the registry of this release: %w", err)
+	}
+
+	differences := factoryadapter.Differences("%s: the signed registry holds %s, this release holds %s", entriesOf(signed), entriesOf(release))
+	if len(differences) == 0 {
+		return errors.New("both hold the same entries, and only the form of the file differs")
+	}
+
+	return fmt.Errorf("%s. Number of differences: %d", differences[0], len(differences))
+}
+
+func entriesOf(index registrytypes.Index) map[string]string {
+	entries := map[string]string{"release": index.Release.Repo + " " + index.Release.Tag}
+
+	for _, tool := range index.Tools {
+		entries["tool "+tool.Name] = cmp.Or(strings.TrimSpace(tool.Kind+" "+tool.Address), "a program")
+
+		for platform, file := range tool.Platforms {
+			entries["tool "+tool.Name+" for "+platform] = fmt.Sprintf("%s with %d bytes and the digest %s", file.Asset, file.Size, file.Digest)
+		}
+	}
+
+	return entries
 }
 
 func (r registry) write(index []byte) error {

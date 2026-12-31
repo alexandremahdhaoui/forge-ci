@@ -328,3 +328,25 @@ func TestTheKindOfTheLockFilesIsRefusedWithTheLineToDelete(t *testing.T) {
 	p.Engines[1].Spec = map[string]any{"kinds": []any{"dependency-lock"}}
 	requireInvalid(t, p, `engines[1] (st): spec.kinds names dependency-lock; delete this entry, because forge-ci always keeps the lock files`)
 }
+
+func TestAStageThatPublishesUsesOnlyFilesThatTheRegistrySigns(t *testing.T) {
+	signing := func(needs ...string) config.Pipeline {
+		p := base()
+		p.Engines[0].Spec = map[string]any{"workflows": []any{map[string]any{"signature": map[string]any{"stage": "build"}}}}
+		p.Engines = append(p.Engines, config.Engine{Alias: "gh", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local"})
+
+		container := p.Stages[0].Substages[0]
+		container.Name = "container"
+		p.Stages[0].Substages = append(p.Stages[0].Substages, container,
+			config.Substage{Name: "registry", Engine: "gh", Uses: []string{}, Needs: needs})
+		p.Stages = append(p.Stages, config.Stage{Name: "release", Substages: []config.Substage{
+			{Name: "publish", Engine: "gh", Uses: []string{"build/default", "build/container"}},
+		}})
+
+		return p
+	}
+
+	requireInvalid(t, signing("default"), `stages[0] (build): substages[2] (registry): a later stage publishes the files of "build/container" `+
+		`with the engine "gh", and this substage does not sign them. Add "build/container" to needs or to uses`)
+	require.NoError(t, signing("default", "container").Validate())
+}

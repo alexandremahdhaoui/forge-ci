@@ -472,6 +472,17 @@ func (p Pipeline) Validate() error {
 				add("%s: needs names no substage with targets, and only targets build the files to sign", subWhere)
 			}
 
+			if engines[sub.Engine] == PortArtifact && p.Signs(s.Name) {
+				for _, published := range p.PublishedAfter(s.Name, sub.Engine) {
+					isSigned := slices.Contains(sub.Uses, published) ||
+						slices.ContainsFunc(sub.Needs, func(needed string) bool { return s.Name+"/"+needed == published })
+					if !isSigned {
+						add("%s: a later stage publishes the files of %q with the engine %q, and this substage does not sign them. Add %q to needs or to uses",
+							subWhere, published, sub.Engine, published)
+					}
+				}
+			}
+
 			for _, u := range sub.Uses {
 				stageName, subName, ok := strings.Cut(u, "/")
 				if !ok {
@@ -604,6 +615,22 @@ func (p Pipeline) SignedReleases() []string {
 	}
 
 	return repos
+}
+
+func (p Pipeline) PublishedAfter(stage, engine string) []string {
+	at := slices.IndexFunc(p.Stages, func(s Stage) bool { return s.Name == stage })
+
+	var uses []string
+
+	for _, later := range p.Stages[at+1:] {
+		for _, sub := range later.Substages {
+			if sub.Engine == engine {
+				uses = append(uses, sub.Uses...)
+			}
+		}
+	}
+
+	return uses
 }
 
 func (p Pipeline) Signs(stage string) bool {

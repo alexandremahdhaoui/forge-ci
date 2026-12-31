@@ -249,3 +249,38 @@ func TestTheStageThatTheWorkflowSignsWritesTheRegistryOfItsOwnFilesAndPublishesN
 	require.Equal(t, ci.engines.published[0].Artifacts, ci.engines.published[1].Artifacts)
 	require.Equal(t, []string{"build/default", "build/registry", "release/publish"}, ci.runsInTheState())
 }
+
+func builtImageAndItsTool() citypes.RunOutput {
+	return citypes.RunOutput{Status: citypes.StatusPassed, Forge: &citypes.ForgeResult{Artifacts: []forge.Artifact{
+		{Name: "tool-of-the-image", Type: "binary", OS: "linux", Arch: "amd64", Location: "forge-ci-artifact://rev/golden-rust/tool-of-the-image"},
+		{Name: "image", Type: "container", Location: "forge-ci-artifact://rev/golden-rust/image.oci"},
+	}}}
+}
+
+func TestTheSignedRegistryNamesExactlyTheFilesThatTheSameEnginePublishesLater(t *testing.T) {
+	registry := config.Substage{Name: "registry", Engine: "gh", Uses: []string{}, Needs: []string{"default", "container"}}
+	release := releaseStage()
+	release.Substages = append(release.Substages, config.Substage{Name: "publish-image", Engine: "images", Uses: []string{"build/container"}, Needs: []string{"publish"}})
+
+	p := pipeline(stage("build", substage("default", []string{"build"}), substage("container", []string{"build"}), registry), release)
+	p.Engines[0].Spec = map[string]any{"workflows": []any{map[string]any{"signature": map[string]any{"stage": "build"}}}}
+	p.Engines = append(p.Engines, config.Engine{Alias: "images", Type: config.PortArtifact, Engine: uriRelease, Manager: "local"})
+
+	ci := evaluated(t, p)
+	ci.engines.runOutputs["build/default"] = builtTool()
+	ci.engines.runOutputs["build/container"] = builtImageAndItsTool()
+	ci.engines.waitsForASignature = true
+	build, publish := t.TempDir(), t.TempDir()
+
+	require.NoError(t, ci.run(build, "build"))
+
+	ci.handsOver(build, publish, "build")
+	ci.engines.waitsForASignature = false
+	require.NoError(t, ci.run(publish, "release"))
+
+	require.Len(t, ci.engines.published, 3)
+	signed, released := ci.engines.published[0].Artifacts, ci.engines.published[1].Artifacts
+	require.Len(t, released, 1)
+	require.Equal(t, "tool", released[0].Name)
+	require.Equal(t, released, signed, "a list with another file fits no release")
+}
