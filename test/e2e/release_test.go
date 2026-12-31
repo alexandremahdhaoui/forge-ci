@@ -39,7 +39,8 @@ import (
 type releaseFake struct {
 	server *httptest.Server
 
-	releases map[string]string
+	releases  map[string]string
+	published map[string]bool
 
 	drafts map[int64]fakeDraft
 	assets map[string][]byte
@@ -101,7 +102,9 @@ func (f *releaseFake) breaks(mux http.Handler) http.Handler {
 func newReleaseFake(t *testing.T) *releaseFake {
 	t.Helper()
 
-	f := &releaseFake{releases: map[string]string{}, drafts: map[int64]fakeDraft{}, assets: map[string][]byte{}}
+	f := &releaseFake{
+		releases: map[string]string{}, published: map[string]bool{}, drafts: map[int64]fakeDraft{}, assets: map[string][]byte{},
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /repos/{owner}/{repo}/releases/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +165,7 @@ func newReleaseFake(t *testing.T) *releaseFake {
 
 		delete(f.drafts, id)
 		f.releases[draft.repo] = draft.tag
+		f.published[draft.repo+"/"+draft.tag] = true
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":       id,
@@ -178,8 +182,8 @@ func newReleaseFake(t *testing.T) *releaseFake {
 
 		repo := r.PathValue("owner") + "/" + r.PathValue("repo")
 
-		tag, ok := f.releases[repo]
-		if !ok || tag != r.PathValue("tag") {
+		tag := r.PathValue("tag")
+		if !f.published[repo+"/"+tag] {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{}`))
 

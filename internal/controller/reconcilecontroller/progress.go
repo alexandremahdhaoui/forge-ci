@@ -42,6 +42,7 @@ var (
 	ErrAbandonedRelease  = errors.New("a person gave this release up, so its number is never used again")
 	ErrFinishedRelease   = errors.New("this release is finished, so nobody can give it up")
 	ErrNoSuchRelease     = errors.New("no release with this version ever started")
+	ErrNumberIsTaken     = errors.New("another revision has this number")
 )
 
 type abandonment struct {
@@ -103,40 +104,61 @@ func (c *Controller) writeProgress(ctx context.Context, index engineIndex, progr
 	return c.putJSON(ctx, index, KindRelease, latestReleaseKey, progress)
 }
 
+func revisionWithTheNumber(recorded *releaseRecord, latest *releaseProgress, tag string) string {
+	switch {
+	case recorded != nil:
+		return recorded.Revision
+	case latest != nil && latest.Decision.Tag == tag:
+		return latest.Decision.Revision.ID
+	default:
+		return ""
+	}
+}
+
 func (c *Controller) startRelease(
 	ctx context.Context, index engineIndex, revision citypes.Revision, decision releaseDecision,
-) (before releaseProgress, err error) {
+) (before releaseProgress, wayOut string, err error) {
 	recorded, err := c.readRelease(ctx, index, "by-tag/"+decision.Tag)
 	if err != nil {
-		return before, err
+		return before, "", err
 	}
 
 	if recorded != nil && recorded.Abandoned != nil {
-		return before, fmt.Errorf("release %s: %w. %s did so at %s", decision.Tag, ErrAbandonedRelease,
+		return before, "", fmt.Errorf("release %s: %w. %s did so at %s", decision.Tag, ErrAbandonedRelease,
 			recorded.Abandoned.By, recorded.Abandoned.At.Format(time.RFC3339))
 	}
 
 	latest, err := c.readProgress(ctx, index)
 	if err != nil {
-		return before, err
+		return before, "", err
+	}
+
+	if other := revisionWithTheNumber(recorded, latest, decision.Tag); other != "" && other != revision.ID {
+		return before, "", fmt.Errorf("release %s: %w. revision %s has it, so revision %s publishes nothing. "+
+			"when the commits of this revision are not public yet, start a new run from the newest commits, and forge-ci chooses the next number",
+			decision.Tag, ErrNumberIsTaken, other, revision.ID)
 	}
 
 	if latest != nil {
 		before = *latest
-		thisOne := latest.Decision.Revision.ID == revision.ID && latest.Decision.Tag == decision.Tag
+		isTheLatest := latest.Decision.Tag == decision.Tag
 
 		switch {
-		case thisOne:
-			return before, nil
+		case isTheLatest && latest.State == releaseStarted:
+			return before, howToGiveUp(decision.Tag), nil
+		case isTheLatest, recorded != nil:
+			return before, fmt.Sprintf("release %s is complete. commit a change and start a new run, and the change goes out with the next number",
+				decision.Tag), nil
 		case latest.State == releaseStarted:
-			return before, fmt.Errorf("release %s: %w: %s of revision %s. %s", decision.Tag, ErrUnfinishedRelease,
+			return before, "", fmt.Errorf("release %s: %w: %s of revision %s. %s", decision.Tag, ErrUnfinishedRelease,
 				latest.Decision.Tag, latest.Decision.Revision.ID, howToGiveUp(latest.Decision.Tag))
 		}
 	}
 
 	decision.Revision = revision
 
-	return before, c.writeProgress(ctx, index, releaseProgress{State: releaseStarted, Decision: decision, StartedAt: c.now()})
+	return before, howToGiveUp(decision.Tag),
+		c.writeProgress(ctx, index, releaseProgress{State: releaseStarted, Decision: decision, StartedAt: c.now()})
 }
 
 func (c *Controller) finishRelease(
@@ -242,7 +264,8 @@ func (c *Controller) Abandon(ctx context.Context, p config.Pipeline, root, tag s
 			return "", fmt.Errorf("release %s: %w. %s did so at %s", tag, ErrAbandonedRelease,
 				recorded.Abandoned.By, recorded.Abandoned.At.Format(time.RFC3339))
 		}
-	case isTheLatest && latest.State == releaseFinished, !isTheLatest && recorded != nil:
+	case isTheLatest && latest.State == releaseFinished,
+		recorded != nil && (!isTheLatest || recorded.Revision != latest.Decision.Revision.ID):
 		return "", fmt.Errorf("release %s: %w", tag, ErrFinishedRelease)
 	case !isTheLatest:
 		return "", fmt.Errorf("release %s: %w", tag, ErrNoSuchRelease)

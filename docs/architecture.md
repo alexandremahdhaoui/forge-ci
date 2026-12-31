@@ -90,6 +90,12 @@ version that never started. The next release counts its commits from the last
 release that nobody gave up, and it builds and publishes every part again under
 its own number.
 
+A number belongs to the first revision that starts a release with this number. An
+older run that starts again, for example through `Re-run failed jobs` on GitHub, can
+hold a number that a newer run already uses. The older run then stops before it
+publishes anything, names both revisions and changes nothing in the state. The next
+release needs no help of a person.
+
 A public version never changes its content. A new run on GitHub has no files of
 the run that stopped, so it builds them again. When a new file differs from a
 file that a public part already holds, the run stops before it publishes

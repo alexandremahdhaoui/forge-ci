@@ -423,3 +423,90 @@ func TestAStartedReleaseWhoseRootFilesAnotherForgeFactoryWroteNamesTheFilesAndTh
 
 	require.ErrorContains(t, refusedAfterAnotherText(), "forge-ci release --abandon v0.1.10")
 }
+
+func revisionOfAnEvaluation(t *testing.T, f *fakeEngines, p config.Pipeline, sha, newestTag string) string {
+	t.Helper()
+
+	report, err := reconcile(t, f.caller(), gitAt(t, sha, newestTag), clock()).
+		Apply(t.Context(), p, "/work", inPhase(reconcilecontroller.PhaseEvaluate))
+	require.NoError(t, err)
+	require.Equal(t, "v0.1.10", report.Version)
+
+	return report.Revision.ID
+}
+
+func TestANumberBelongsToOneRevisionOnly(t *testing.T) {
+	for name, stopsAt := range map[string]error{
+		"the newer revision released the number":             nil,
+		"the newer revision is in the middle of its release": errBoom,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeEngines(t)
+			p := pipelineThatPublishesTwice()
+
+			older := revisionOfAnEvaluation(t, f, p, "abc123", "v0.1.9")
+			newer := revisionOfAnEvaluation(t, f, p, "def456", "v0.1.9")
+
+			if stopsAt != nil {
+				f.failOn[publishCall] = stopsAt
+			}
+
+			_, err := reconcile(t, f.caller(), gitAt(t, "def456", "v0.1.9"), clock()).Apply(t.Context(), p, "/work", plain)
+			require.ErrorIs(t, err, stopsAt)
+			delete(f.failOn, publishCall)
+
+			before, calls := f.store["release/latest"], len(f.published)
+
+			again := inPhase(reconcilecontroller.PhaseStages)
+			again.Revision = older
+
+			_, err = reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).Apply(t.Context(), p, "/work", again)
+			require.ErrorIs(t, err, reconcilecontroller.ErrNumberIsTaken)
+			require.ErrorContains(t, err, "revision "+newer+" has it, so revision "+older+" publishes nothing")
+			require.NotContains(t, err.Error(), "--abandon")
+			require.Equal(t, before, f.store["release/latest"])
+			require.Len(t, f.published, calls)
+		})
+	}
+}
+
+func TestASecondReleaseWaitsUntilTheStartedReleaseIsFinished(t *testing.T) {
+	f := newFakeEngines(t)
+	p := pipelineThatPublishesTwice()
+
+	report, err := reconcile(t, f.caller(), gitAt(t, "def456", "v0.2.0"), clock()).
+		Apply(t.Context(), p, "/work", inPhase(reconcilecontroller.PhaseEvaluate))
+	require.NoError(t, err)
+
+	id, version := revisionOfAnEvaluation(t, f, p, "abc123", "v0.1.9"), "v0.1.10"
+	f.failOn[publishCall] = errBoom
+
+	_, err = reconcile(t, f.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).Apply(t.Context(), p, "/work", plain)
+	require.ErrorIs(t, err, errBoom)
+	delete(f.failOn, publishCall)
+
+	before := f.store["release/latest"]
+
+	second := inPhase(reconcilecontroller.PhaseStages)
+	second.Revision = report.Revision.ID
+
+	_, err = reconcile(t, f.caller(), gitAt(t, "def456", "v0.2.0"), clock()).Apply(t.Context(), p, "/work", second)
+	require.ErrorIs(t, err, reconcilecontroller.ErrUnfinishedRelease)
+	require.ErrorContains(t, err, version+" of revision "+id)
+	require.ErrorContains(t, err, "forge-ci release --abandon "+version)
+	require.Equal(t, before, f.store["release/latest"])
+	require.Empty(t, f.published)
+}
+
+func TestNobodyGivesUpTheFinishedReleaseOfAnotherRevision(t *testing.T) {
+	f := newFakeEngines(t)
+	p := pipelineThatPublishesTwice()
+	_, version := startedAndStopped(t, f, p)
+
+	public := `{"revision": "another revision", "version": "` + version + `", "tag": "` + version + `"}`
+	f.store["release/by-tag/"+version] = public
+
+	_, err := reconcile(t, f.caller(), gitAt(t, "abc123", version), clock()).Abandon(t.Context(), p, "/work", version)
+	require.ErrorIs(t, err, reconcilecontroller.ErrFinishedRelease)
+	require.Equal(t, public, f.store["release/by-tag/"+version])
+}

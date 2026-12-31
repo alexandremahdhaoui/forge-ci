@@ -170,17 +170,20 @@ func (c *Controller) publish(
 
 	becomesPublic := publishes(p, index, stage)
 
-	var beforeTheStart releaseProgress
+	var (
+		beforeTheStart releaseProgress
+		wayOut         string
+	)
 
 	if becomesPublic {
 		var err error
 
-		if beforeTheStart, err = c.startRelease(ctx, index, revision, decision); err != nil {
+		if beforeTheStart, wayOut, err = c.startRelease(ctx, index, revision, decision); err != nil {
 			return citypes.ArtifactOutput{}, err
 		}
 
 		if err := c.refuseToChangeAPublicVersion(ctx, p, index, revision.ID, decision); err != nil {
-			return citypes.ArtifactOutput{}, err
+			return citypes.ArtifactOutput{}, fmt.Errorf("%w\n%s", err, wayOut)
 		}
 	}
 
@@ -188,7 +191,7 @@ func (c *Controller) publish(
 
 	if err := c.caller.Call(ctx, engine.Engine, ToolPublish, in, &out); err != nil {
 		if becomesPublic {
-			err = fmt.Errorf("%w\n%s", err, howToGiveUp(decision.Tag))
+			err = fmt.Errorf("%w\n%s", err, wayOut)
 		}
 
 		return citypes.ArtifactOutput{}, err
@@ -271,7 +274,7 @@ func (c *Controller) refuseToChangeAPublicVersion(
 
 	slices.Sort(changed)
 
-	return fmt.Errorf("%w:\n  %s\n%s", ErrPublicVersion, strings.Join(slices.Compact(changed), "\n  "), howToGiveUp(decision.Tag))
+	return fmt.Errorf("%w:\n  %s", ErrPublicVersion, strings.Join(slices.Compact(changed), "\n  "))
 }
 
 func stagesBefore(p config.Pipeline, name string) []config.Stage {
