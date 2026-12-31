@@ -37,7 +37,7 @@ const EnvInApply = "FORGE_CI_IN_APPLY"
 
 var (
 	ErrUsage = errors.New(
-		"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release|verify> [flags]")
+		"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release|verify|verify-key> [flags]")
 	ErrBlocked  = errors.New("the pipeline did not advance")
 	ErrRecurse  = errors.New("apply cannot run inside apply")
 	ErrNoGit    = errors.New("this build was wired without a GitHub client")
@@ -65,6 +65,8 @@ type GitHubFor func(tokenEnv, apiBaseURL string) Publisher
 
 type Verifier interface {
 	Verify(digests string, paths []string) error
+	VerifyRegistryKey(secret, signature string) error
+	VerifyImageKey(secret, signature, publicKeys string) error
 }
 
 type Driver struct {
@@ -116,6 +118,39 @@ func (d *Driver) verify(args []string) error {
 	return d.write("verified " + strings.Join(fs.Args(), ", ") + "\n")
 }
 
+func (d *Driver) verifyKey(args []string) error {
+	fs := flag.NewFlagSet("verify-key", flag.ContinueOnError)
+	fs.SetOutput(d.out)
+
+	secret := fs.String("secret", "", "name of the secret with the private key, for the messages")
+	signature := fs.String("signature", "", "file with the signature of the test text that the private key made")
+	registry := fs.Bool("registry", false, "compare with the public key for the registry of engines, which forge-ci contains")
+	publicKeys := fs.String("public-keys", "", "compare with the Ed25519 public keys for images in this file")
+
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parsing flags: %w", err)
+	}
+
+	if *secret == "" || *signature == "" || *registry == (*publicKeys != "") || fs.NArg() > 0 {
+		return errors.New("usage: forge-ci verify-key --secret NAME --signature FILE <--registry|--public-keys FILE>")
+	}
+
+	if d.verifier == nil {
+		return ErrNoVerify
+	}
+
+	verify := func() error { return d.verifier.VerifyImageKey(*secret, *signature, *publicKeys) }
+	if *registry {
+		verify = func() error { return d.verifier.VerifyRegistryKey(*secret, *signature) }
+	}
+
+	if err := verify(); err != nil {
+		return err
+	}
+
+	return d.write("the private key in the secret " + *secret + " belongs to its public key\n")
+}
+
 func (d *Driver) AlreadyApplying(applying bool) *Driver {
 	d.applying = applying
 
@@ -135,6 +170,10 @@ func (d *Driver) Run(ctx context.Context, args []string) error {
 
 	if verb == "verify" {
 		return d.verify(args[1:])
+	}
+
+	if verb == "verify-key" {
+		return d.verifyKey(args[1:])
 	}
 
 	p, root, opts, err := d.load(verb, args[1:])

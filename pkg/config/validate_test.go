@@ -323,6 +323,19 @@ func TestAnArtifactEngineListsTheSubstagesItPublishes(t *testing.T) {
 	}
 }
 
+func TestAnImageWithoutPublicKeysIsRefusedWithTheWayOutOfAStoppedRelease(t *testing.T) {
+	p := base()
+	p.Engines = append(p.Engines, config.Engine{
+		Alias: "container", Type: config.PortArtifact, Engine: "forge://x@v1", Manager: "local",
+		Spec: map[string]any{"image": "ghcr.io/o/toolchain"},
+	})
+	requireInvalid(t, p, "(container): spec.publicKeys is missing. The image ghcr.io/o/toolchain needs a signature")
+	requireInvalid(t, p, "forge-ci release --abandon TAG")
+
+	p.Engines[len(p.Engines)-1].Spec["publicKeys"] = "factory/image-keys.pem"
+	require.NoError(t, p.Validate())
+}
+
 func TestTheKindOfTheLockFilesIsRefusedWithTheLineToDelete(t *testing.T) {
 	p := base()
 	p.Engines[1].Spec = map[string]any{"kinds": []any{"dependency-lock"}}

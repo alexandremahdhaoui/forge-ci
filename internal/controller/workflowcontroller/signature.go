@@ -43,7 +43,10 @@ fi`
 	asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
 )
 
-var imageRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+var (
+	imageRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+	publicKeysFile  = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`)
+)
 
 func (s Spec) checkSignature(w WorkflowSpec) error {
 	stage := w.Signature.Stage
@@ -100,7 +103,21 @@ func (w WorkflowSpec) checkImages(signed citypes.DeclaredStage, later []citypes.
 			"The command openssl genpkey -algorithm ed25519 creates the private key. Store the key as a secret and write the name of the secret to signature.imageSigningKeySecret", w.Name, signed.Name, images[0])
 	}
 
+	if file := imageSubstage(signed).PublicKeys; !publicKeysFile.MatchString(file) {
+		return fmt.Errorf("workflow %q: publicKeys of the image %s in stage %q is %q, and only a path of letters, digits, dots, slashes, underscores and hyphens works", w.Name, images[0], signed.Name, file)
+	}
+
 	return nil
+}
+
+func imageSubstage(stage citypes.DeclaredStage) citypes.DeclaredSubstage {
+	for _, substage := range stage.Substages {
+		if substage.Image != "" {
+			return substage
+		}
+	}
+
+	return citypes.DeclaredSubstage{}
 }
 
 func imagesOf(stage citypes.DeclaredStage) []string {
@@ -168,14 +185,21 @@ func packListedFiles(spec Spec, j job) string {
 func signedImagesOf(j job) string { return path.Join(signedDirectory(j), path.Base(citypes.ImageDir)) }
 
 func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
-	imageKey, signImage := "", ""
+	forImages := []string{"<image key>", "", "<sign image>", "", "<test image key>", "", "<compare image key>", ""}
 	if j.image != "" {
-		imageKey, signImage = "\n          IMAGE_SIGNING_KEY: ${{ secrets.<image secret> }}", signTheImage
+		forImages = []string{
+			"<image key>", "\n          IMAGE_SIGNING_KEY: ${{ secrets.<image secret> }}",
+			"<sign image>", strings.ReplaceAll(signTheImage, "\n", "\n            "),
+			"<test image key>", "\n            test_key <image secret> \"$IMAGE_SIGNING_KEY\"",
+			"<compare image key>", "\n          forge-ci verify-key --secret <image secret> --signature <directory>/test-of-<image secret>.sig --public-keys <public keys>",
+		}
 	}
 
-	step := strings.NewReplacer("<image key>", imageKey, "<sign image>", strings.ReplaceAll(signImage, "\n", "\n            ")).Replace(signStep)
+	step := strings.NewReplacer(forImages...).Replace(signStep)
 
 	b.WriteString(strings.NewReplacer(
+		"<key test>", citypes.KeyTest,
+		"<public keys>", j.publicKeys,
 		"<image secret>", w.Signature.ImageSigningKeySecret,
 		"<image list>", citypes.ImageListFile,
 		"<images>", citypes.ImageDir,
@@ -201,9 +225,17 @@ func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
 
 const (
 	signTheImage = `
-if [ -n "$SIGNING_KEY" ] && [ "$IMAGE_SIGNING_KEY" = "$SIGNING_KEY" ]; then
+public_key() {
+  [ -n "$2" ] || fail "secret $1 of <repo> is missing"
+  printf '%s\n' "$2" | env -i /usr/bin/openssl pkey -pubout -out "$3" ||
+    fail "secret $1 of <repo> is not a private key in PEM format"
+}
+public_key <secret> "$SIGNING_KEY" <directory>/registry.pem
+public_key <image secret> "$IMAGE_SIGNING_KEY" <directory>/image.pem
+if cmp -s <directory>/registry.pem <directory>/image.pem; then
   fail "the secrets <secret> and <image secret> of <repo> hold the same key, and images need an own key"
 fi
+rm <directory>/registry.pem <directory>/image.pem
 if [ -f <image list> ]; then
   lint() {
     [ -f "$1" ] && [ ! -L "$1" ] || fail "$1 is missing or is no regular file"
@@ -261,9 +293,19 @@ fi`
             if [ -f <registry> ]; then
               sign <secret> "$SIGNING_KEY" <registry> <directory>/index.json.sig
             fi
+            test_key() {
+              printf '%s' '<key test>' > <directory>/key-test
+              sign "$1" "$2" <directory>/key-test "<directory>/test-of-$1.sig"
+              rm <directory>/key-test
+            }
+            test_key <secret> "$SIGNING_KEY"<test image key>
         with:
           entrypoint: /bin/sh
           args: -c "eval \"$SCRIPT\""
+
+      - name: Compare each private key with its public key
+        run: |
+          forge-ci verify-key --secret <secret> --signature <directory>/test-of-<secret>.sig --registry<compare image key>
 
       - name: Keep what this job built for the jobs after it
         uses: <upload>

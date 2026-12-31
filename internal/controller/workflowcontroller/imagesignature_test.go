@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +26,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
+	"github.com/alexandremahdhaoui/forge-ci/internal/driver/clidriver"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
+	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 	"github.com/alexandremahdhaoui/forge/pkg/registrytest"
 )
 
@@ -35,13 +40,14 @@ const (
 	imageDirectory        = ".forge-ci/artifacts/images/"
 	signedImagesDirectory = ".forge-ci/signed/build/images/"
 	listOfTheImage        = imageDirectory + "index.json"
+	keysForImages         = "./factory/image-keys.pem"
 )
 
 func specWithAnImage() workflowcontroller.Spec {
 	spec := signedSpec()
 	spec.Workflows[0].Signature.ImageSigningKeySecret = "IMAGE_KEY"
-	spec.Stages[1].Substages = append(spec.Stages[1].Substages, citypes.DeclaredSubstage{Name: "image", Needs: []string{"default"}, Image: builtImage})
-	spec.Stages[2].Substages = append(spec.Stages[2].Substages, citypes.DeclaredSubstage{Name: "image", Uses: []string{"build/default"}, Image: builtImage})
+	spec.Stages[1].Substages = append(spec.Stages[1].Substages, citypes.DeclaredSubstage{Name: "image", Needs: []string{"default"}, Image: builtImage, PublicKeys: keysForImages})
+	spec.Stages[2].Substages = append(spec.Stages[2].Substages, citypes.DeclaredSubstage{Name: "image", Uses: []string{"build/default"}, Image: builtImage, PublicKeys: keysForImages})
 
 	return spec
 }
@@ -272,7 +278,7 @@ func TestTheSigningStepRefusesAPlatformThatForgeCINeverWrites(t *testing.T) {
 			job.writes(listOfTheImage, imageList(digest))
 			job.refusesTheImage(imageDirectory + "sha256-" + digest + ".json has")
 
-			output, err := job.signs("", "IMAGE_SIGNING_KEY=")
+			output, err := job.signs(registrytest.NewKey(t).Private, "IMAGE_SIGNING_KEY="+registrytest.NewEd25519Key(t).Private)
 			require.Error(t, err)
 			require.Contains(t, output, wrong.want)
 		})
@@ -325,14 +331,78 @@ func TestAJobThatWritesNoImageListSaysThatItSignsNoImage(t *testing.T) {
 func TestOneKeyNeverSignsTheRegistryAndTheImages(t *testing.T) {
 	t.Parallel()
 
-	key := registrytest.NewEd25519Key(t)
-	job, _ := finishedImage(t)
+	key := registrytest.NewEd25519Key(t).Private
 
-	output, err := job.signs(key.Private, "IMAGE_SIGNING_KEY="+key.Private)
-	require.Error(t, err)
-	require.Contains(t, output, "Signing failed: the secrets SIGNING_KEY and IMAGE_KEY of o/r hold the same key")
-	require.NotContains(t, output, "PRIVATE KEY")
-	require.NoDirExists(t, filepath.Join(job.directory, signedImagesDirectory))
+	for name, sameKey := range map[string]string{
+		"the same text":           key,
+		"one more line end":       key + "\n",
+		"a line before the key":   "the key for images\n" + key,
+		"line ends as on Windows": strings.ReplaceAll(key, "\n", "\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			job, _ := finishedImage(t)
+
+			output, err := job.signs(key, "IMAGE_SIGNING_KEY="+sameKey)
+			require.Error(t, err)
+			require.Contains(t, output, "Signing failed: the secrets SIGNING_KEY and IMAGE_KEY of o/r hold the same key")
+			require.NotContains(t, output, "PRIVATE KEY")
+			require.NoDirExists(t, filepath.Join(job.directory, signedImagesDirectory))
+		})
+	}
+}
+
+func (j buildJob) comparesTheKeys(registry, image registrytest.Key) error {
+	j.t.Helper()
+
+	j.writes(keysForImages, image.PublicPEM)
+
+	_, step := renderedJobs(j.t, specWithAnImage())["build"].step(j.t, "Compare each private key with its public key")
+	verifier := signaturecontroller.New(fsadapter.New(), func() (engineregistry.Keys, error) { return registry.PublicKeys, nil })
+
+	for _, command := range strings.Split(strings.TrimSpace(step.Run), "\n") {
+		args := strings.Fields(strings.TrimPrefix(command, "forge-ci "))
+		if err := clidriver.New(io.Discard, nil).WithVerifier(verifier).Run(j.t.Context(), args); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func TestAWrongPairOfKeysStopsTheBuildJobWithTheSecretAndTheFile(t *testing.T) {
+	registry, images, another := registrytest.NewKey(t), registrytest.NewEd25519Key(t), registrytest.NewEd25519Key(t)
+
+	job := finishedBuildOf(t, specWithAnImage())
+	output, err := job.signs(registry.Private, "IMAGE_SIGNING_KEY="+images.Private)
+	require.NoError(t, err, output)
+
+	t.Chdir(job.directory)
+	require.NoError(t, job.comparesTheKeys(registry, images))
+
+	err = job.comparesTheKeys(registry, another)
+	require.ErrorIs(t, err, signaturecontroller.ErrKeyPair)
+	require.ErrorContains(t, err, "the secret IMAGE_KEY ")
+	require.ErrorContains(t, err, keysForImages)
+
+	err = job.comparesTheKeys(another, images)
+	require.ErrorIs(t, err, signaturecontroller.ErrKeyPair)
+	require.ErrorContains(t, err, "the secret SIGNING_KEY ")
+	require.ErrorContains(t, err, "pkg/engineregistry/public-keys.pem")
+}
+
+func TestTheBuildJobComparesTheKeysBeforeALaterJobGetsAFile(t *testing.T) {
+	t.Parallel()
+
+	for want, spec := range map[int]workflowcontroller.Spec{1: signedSpec(), 2: specWithAnImage()} {
+		job := renderedJobs(t, spec)["build"]
+		sign, _ := job.step(t, "Sign what this job built")
+		compare, step := job.step(t, "Compare each private key with its public key")
+		keep, _ := job.step(t, "Keep what this job built for the jobs after it")
+		require.IsIncreasing(t, []int{sign, compare, keep})
+		require.Equal(t, want, strings.Count(step.Run, "forge-ci verify-key "))
+	}
 }
 
 func TestAPipelineThatCannotSignItsImageIsRefusedBeforeTheFirstJob(t *testing.T) {
@@ -356,6 +426,9 @@ func TestAPipelineThatCannotSignItsImageIsRefusedBeforeTheFirstJob(t *testing.T)
 		`"ghcr.io/o/x'; env; '" in stage "build" is not the repository of an image`: func(spec workflowcontroller.Spec) {
 			spec.Stages[1].Substages[1].Image = "ghcr.io/o/x'; env; '"
 			spec.Stages[2].Substages[2].Image = "ghcr.io/o/x'; env; '"
+		},
+		`publicKeys of the image ghcr.io/o/toolchain in stage "build" is "keys.pem; env"`: func(spec workflowcontroller.Spec) {
+			spec.Stages[1].Substages[1].PublicKeys = "keys.pem; env"
 		},
 	} {
 		spec := specWithAnImage()

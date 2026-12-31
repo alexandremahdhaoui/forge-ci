@@ -15,8 +15,6 @@
 package containercontroller
 
 import (
-	"crypto"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"path"
@@ -24,6 +22,7 @@ import (
 	"slices"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/containeradapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/engineregistry"
 )
@@ -48,30 +47,12 @@ func (c *Controller) publicKeys(root string, spec map[string]any) (publicKeys, e
 		return publicKeys{}, ErrNoPublicKeys
 	}
 
-	text, err := c.files.ReadFileInside(root, file)
+	known, err := signaturecontroller.ReadImageKeys(c.files, root, file)
 	if err != nil {
 		return publicKeys{}, fmt.Errorf("spec.publicKeys: %w", err)
 	}
 
-	known, err := engineregistry.ParsePublicKeys(text)
-
-	switch {
-	case errors.Is(err, engineregistry.ErrNoKey):
-		return publicKeys{}, fmt.Errorf("spec.publicKeys: %s is empty", file)
-	case err != nil:
-		return publicKeys{}, fmt.Errorf("spec.publicKeys: %s: %w", file, err)
-	}
-
-	readable := slices.DeleteFunc(known, func(key crypto.PublicKey) bool {
-		_, isEd25519 := key.(ed25519.PublicKey)
-
-		return !isEd25519
-	})
-	if len(readable) == 0 {
-		return publicKeys{}, fmt.Errorf("spec.publicKeys: %s holds no Ed25519 key, and podman reads no other kind", file)
-	}
-
-	return publicKeys{file: file, keys: readable}, nil
+	return publicKeys{file: file, keys: known}, nil
 }
 
 func (c *Controller) signatureFiles(root string) ([]string, error) {

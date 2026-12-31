@@ -48,6 +48,8 @@ const (
 
 	ImageStatement = `{"critical":{"identity":{"docker-reference":"%s"},"image":{"docker-manifest-digest":"%s"},"type":"cosign container image signature"},"optional":{}}`
 
+	KeyTest = "forge-ci signs this text only to test a private key"
+
 	ImageKey  = `"[A-Za-z.]+":`
 	ImageKeys = `"(schemaVersion|mediaType|manifests|config|layers|size|digest|platform|architecture|os|variant|artifactType)":`
 
@@ -134,6 +136,7 @@ type DeclaredSubstage struct {
 	Needs       []string `json:"needs,omitempty"`
 	Uses        []string `json:"uses,omitempty"`
 	Image       string   `json:"image,omitempty"`
+	PublicKeys  string   `json:"publicKeys,omitempty"`
 }
 
 type DeclaredRepo struct {

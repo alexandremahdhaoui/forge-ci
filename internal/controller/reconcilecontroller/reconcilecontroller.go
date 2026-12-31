@@ -929,8 +929,10 @@ func declaredStages(p config.Pipeline, index engineIndex) []citypes.DeclaredStag
 				uses = earlier
 			}
 
+			image, publicKeys := imageOf(index, sub)
+
 			subs = append(subs, citypes.DeclaredSubstage{
-				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: uses, Image: imageOf(index, sub),
+				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: uses, Image: image, PublicKeys: publicKeys,
 			})
 			names = append(names, stage.Name+"/"+sub.Name)
 		}

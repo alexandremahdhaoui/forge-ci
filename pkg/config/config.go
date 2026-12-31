@@ -316,6 +316,12 @@ func (p Pipeline) Validate() error {
 		}
 
 		if e.Type == PortArtifact {
+			if e.Spec["image"] != nil && e.Spec["publicKeys"] == nil {
+				add("%s: spec.publicKeys is missing. The image %v needs a signature, and spec.publicKeys names the file with the public key that checks it. "+
+					"A stopped release from before forge-ci signed images cannot be completed. The command forge-ci release --abandon TAG gives the release up, "+
+					"and the next run releases the newest commits with a signed image", where, e.Spec["image"])
+			}
+
 			ignored := map[string]bool{}
 
 			for _, name := range IgnoreRepos(e.Spec) {

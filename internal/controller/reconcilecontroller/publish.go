@@ -299,15 +299,16 @@ func hasArtifactEngine(index engineIndex, stage config.Stage) bool {
 	return slices.ContainsFunc(stage.Substages, func(sub config.Substage) bool { return isArtifactEngine(index, sub.Engine) })
 }
 
-func imageOf(index engineIndex, sub config.Substage) string {
+func imageOf(index engineIndex, sub config.Substage) (image, publicKeys string) {
 	engine, err := index.require(sub.Engine, config.PortArtifact)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 
-	image, _ := engine.Spec["image"].(string)
+	image, _ = engine.Spec["image"].(string)
+	publicKeys, _ = engine.Spec["publicKeys"].(string)
 
-	return strings.TrimSpace(image)
+	return strings.TrimSpace(image), publicKeys
 }
 
 func isArtifactEngine(index engineIndex, alias string) bool {

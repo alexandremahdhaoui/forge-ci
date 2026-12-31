@@ -684,7 +684,52 @@ func TestTheRevisionFlagBelongsToThePhasesAfterTheEvaluation(t *testing.T) {
 type verifier struct {
 	digests string
 	paths   []string
+	key     []string
 	err     error
+}
+
+func (v *verifier) VerifyRegistryKey(secret, signature string) error {
+	v.key = []string{secret, signature}
+
+	return v.err
+}
+
+func (v *verifier) VerifyImageKey(secret, signature, publicKeys string) error {
+	v.key = []string{secret, signature, publicKeys}
+
+	return v.err
+}
+
+func TestVerifyKeyComparesOneSecretWithOneKindOfPublicKey(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+
+	checks := &verifier{}
+	verifyKey := func(args ...string) error {
+		return clidriver.New(&out, nil).WithVerifier(checks).Run(context.Background(), append([]string{"verify-key"}, args...))
+	}
+
+	require.NoError(t, verifyKey("--secret", "KEY", "--signature", "key.sig", "--registry"))
+	require.Equal(t, []string{"KEY", "key.sig"}, checks.key)
+	require.Equal(t, "the private key in the secret KEY belongs to its public key\n", out.String())
+
+	require.NoError(t, verifyKey("--secret", "KEY", "--signature", "key.sig", "--public-keys", "image-keys.pem"))
+	require.Equal(t, []string{"KEY", "key.sig", "image-keys.pem"}, checks.key)
+
+	for _, args := range [][]string{
+		{"--signature", "key.sig", "--registry"},
+		{"--secret", "KEY", "--registry"},
+		{"--secret", "KEY", "--signature", "key.sig"},
+		{"--secret", "KEY", "--signature", "key.sig", "--registry", "--public-keys", "image-keys.pem"},
+		{"--secret", "KEY", "--signature", "key.sig", "--registry", "image-keys.pem"},
+	} {
+		require.ErrorContains(t, verifyKey(args...), "usage: forge-ci verify-key")
+	}
+
+	checks.err = errors.New("wrong private key")
+	require.ErrorIs(t, verifyKey("--secret", "KEY", "--signature", "key.sig", "--registry"), checks.err)
+	require.ErrorIs(t, clidriver.New(&out, nil).Run(context.Background(), []string{"verify-key", "--secret", "KEY", "--signature", "key.sig", "--registry"}), clidriver.ErrNoVerify)
 }
 
 func (v *verifier) Verify(digests string, paths []string) error {
