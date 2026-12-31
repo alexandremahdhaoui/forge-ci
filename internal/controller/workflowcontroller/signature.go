@@ -17,6 +17,7 @@ package workflowcontroller
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,8 @@ if [ -d ` + homeOfTheBuild + `/.cache ]; then
 fi`
 	asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs env HOME=" + homeOfTheBuild + " sh -e <<'COMMAND'"
 )
+
+var imageRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
 
 func (s Spec) checkSignature(w WorkflowSpec) error {
 	stage := w.Signature.Stage
@@ -71,7 +74,45 @@ func (s Spec) checkSignature(w WorkflowSpec) error {
 		}
 	}
 
+	return w.checkImages(s.Stages[at], s.Stages[at+1:])
+}
+
+func (w WorkflowSpec) checkImages(signed citypes.DeclaredStage, later []citypes.DeclaredStage) error {
+	images := imagesOf(signed)
+
+	for _, stage := range later {
+		for _, image := range imagesOf(stage) {
+			if !slices.Contains(images, image) {
+				return fmt.Errorf("workflow %q: stage %q publishes the image %s, and no substage of the signed stage %q prepares this image", w.Name, stage.Name, image, signed.Name)
+			}
+		}
+	}
+
+	switch {
+	case len(images) == 0:
+		return nil
+	case len(images) > 1:
+		return fmt.Errorf("workflow %q: stage %q prepares the images %s, and one stage can sign only one image", w.Name, signed.Name, strings.Join(images, ", "))
+	case !imageRepository.MatchString(images[0]):
+		return fmt.Errorf("workflow %q: %q in stage %q is not the repository of an image", w.Name, images[0], signed.Name)
+	case w.Signature.ImageSigningKeySecret == "":
+		return fmt.Errorf("workflow %q: signature.imageSigningKeySecret is missing. Stage %q builds the image %s, and an image always needs a signature with an Ed25519 key. "+
+			"The command openssl genpkey -algorithm ed25519 creates the private key. Store the key as a secret and write the name of the secret to signature.imageSigningKeySecret", w.Name, signed.Name, images[0])
+	}
+
 	return nil
+}
+
+func imagesOf(stage citypes.DeclaredStage) []string {
+	var images []string
+
+	for _, substage := range stage.Substages {
+		if substage.Image != "" && !slices.Contains(images, substage.Image) {
+			images = append(images, substage.Image)
+		}
+	}
+
+	return images
 }
 
 func signedDirectory(j job) string { return path.Join(citypes.SignedDir, j.id) }
@@ -124,10 +165,28 @@ func packListedFiles(spec Spec, j job) string {
 	return fmt.Sprintf("tar -c%sf %s -C %s --null --verbatim-files-from -T %s", tarZ(spec), archiveOf(spec, j), artifactDir, packList)
 }
 
+func signedImagesOf(j job) string { return path.Join(signedDirectory(j), path.Base(citypes.ImageDir)) }
+
 func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
+	imageKey, signImage := "", ""
+	if j.image != "" {
+		imageKey, signImage = "\n          IMAGE_SIGNING_KEY: ${{ secrets.<image secret> }}", signTheImage
+	}
+
+	step := strings.NewReplacer("<image key>", imageKey, "<sign image>", strings.ReplaceAll(signImage, "\n", "\n            ")).Replace(signStep)
+
 	b.WriteString(strings.NewReplacer(
+		"<image secret>", w.Signature.ImageSigningKeySecret,
+		"<image list>", citypes.ImageListFile,
+		"<images>", citypes.ImageDir,
+		"<image key pattern>", citypes.ImageKey,
+		"<image keys>", citypes.ImageKeys,
+		"<image list form>", citypes.ImageListForm,
+		"<image platform form>", citypes.ImagePlatformForm,
+		"<statement>", fmt.Sprintf(citypes.ImageStatement, j.image, `sha256:'"$digest"'`),
+		"<signed images>", signedImagesOf(j),
 		"<image>", imageOpenSSL,
-		"<secret>", w.Signature.Secret,
+		"<secret>", w.Signature.RegistrySigningKeySecret,
 		"<repo>", spec.Repo,
 		"<directory>", signedDirectory(j),
 		"<digests>", digestsFile,
@@ -137,32 +196,70 @@ func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
 		"<upload>", spec.Actions.UploadArtifact,
 		"<days>", strconv.Itoa(spec.Carry.Retention),
 		"<job>", j.id,
-	).Replace(`
+	).Replace(step))
+}
+
+const (
+	signTheImage = `
+if [ -n "$SIGNING_KEY" ] && [ "$IMAGE_SIGNING_KEY" = "$SIGNING_KEY" ]; then
+  fail "the secrets <secret> and <image secret> of <repo> hold the same key, and images need an own key"
+fi
+if [ -f <image list> ]; then
+  lint() {
+    [ -f "$1" ] && [ ! -L "$1" ] || fail "$1 is missing or is no regular file"
+    [ "$(tr -d '\0\n' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ] || fail "$1 has a form that forge-ci never writes"
+    key=$(grep -oE '<image key pattern>' "$1" | grep -vxE '<image keys>' | head -n 1 | tr -d '":')
+    [ -z "$key" ] || fail "$1 has the unknown key $key, and forge-ci never writes this key"
+    grep -qxE "$2" "$1" || fail "$1 has a form that forge-ci never writes"
+  }
+  digest_of() { sha256sum < "$1" | cut -c 1-64; }
+  lint <image list> '<image list form>'
+  digests=$(digest_of <image list>)
+  for named in $(grep -oE '"digest":"sha256:[0-9a-f]{64}"' <image list> | cut -c 18-81); do
+    lint "<images>/sha256-$named.json" '<image platform form>'
+    computed=$(digest_of "<images>/sha256-$named.json")
+    [ "$computed" = "$named" ] || fail "<images>/sha256-$named.json changed after the build"
+    digests="$digests $computed"
+  done
+  mkdir <signed images>
+  for digest in $digests; do
+    signature="<signed images>/sha256-$digest.sig"
+    printf '%s' '<statement>' > <signed images>/statement
+    sign <image secret> "$IMAGE_SIGNING_KEY" <signed images>/statement "$signature"
+    [ "$(wc -c < "$signature")" -eq 64 ] || fail "secret <image secret> of <repo> is not an Ed25519 key, and podman reads no other kind"
+  done
+  rm <signed images>/statement
+else
+  echo "This job wrote no <image list>, so it signs no image"
+fi`
+
+	signStep = `
       - name: Sign what this job built
         uses: docker://<image>
         env:
           LD_PRELOAD: ""
           LD_LIBRARY_PATH: ""
-          SIGNING_KEY: ${{ secrets.<secret> }}
+          SIGNING_KEY: ${{ secrets.<secret> }}<image key>
           SCRIPT: |
             set -eu
             export PATH=/usr/bin:/bin LC_ALL=C
-            sign() {
-              printf '%s\n' "$SIGNING_KEY" | env -i /usr/bin/openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$1" -out "$2" ||
-                { echo "::error::Signing failed: secret <secret> of <repo> is not a private key in PEM format"; exit 1; }
-            }
-            if [ -z "$SIGNING_KEY" ]; then
-              echo "::error::Signing failed: secret <secret> of <repo> is missing"
+            fail() {
+              echo "::error::Signing failed: $1"
               exit 1
-            fi
+            }
+            sign() {
+              [ -n "$2" ] || fail "secret $1 of <repo> is missing"
+              printf '%s\n' "$2" | env -i /usr/bin/openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$3" -out "$4" ||
+                fail "secret $1 of <repo> is not a private key in PEM format"
+            }
             rm -rf <directory>
-            mkdir -p <directory>
+            mkdir -p <directory><sign image>
             ls <archive> <record> > /dev/null
             find <archive> <record> -type f -print0 | sort -z | xargs -0 sha256sum > <directory>/<digests>
             cat <directory>/<digests>
-            sign <directory>/<digests> <directory>/<digests>.sig
+            sign <secret> "$SIGNING_KEY" <directory>/<digests> <directory>/<digests>.sig
             if [ -f <registry> ]; then
-              sign <registry> <directory>/index.json.sig
+              sign <secret> "$SIGNING_KEY" <registry> <directory>/index.json.sig
             fi
         with:
           entrypoint: /bin/sh
@@ -185,8 +282,8 @@ func writeSign(b *strings.Builder, spec Spec, w WorkflowSpec, j job) {
           include-hidden-files: true
           if-no-files-found: error
           retention-days: <days>
-`))
-}
+`
+)
 
 func writeVerify(b *strings.Builder, spec Spec, signed job) {
 	fmt.Fprintf(b, `
@@ -227,6 +324,13 @@ func writeUnpack(b *strings.Builder, spec Spec, j job) {
             cp %[1]s/index.json.sig %[2]s.sig
           fi
 `, signedDirectory(before), citypes.RegistryFile)
+		}
+
+		if before.image != "" {
+			fmt.Fprintf(b, `          if [ -d %[1]s ]; then
+            cp %[1]s/*.sig %[2]s/
+          fi
+`, signedImagesOf(before), citypes.ImageDir)
 		}
 	}
 }

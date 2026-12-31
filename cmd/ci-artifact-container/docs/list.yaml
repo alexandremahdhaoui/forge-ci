@@ -7,7 +7,7 @@ baseURL: "https://raw.githubusercontent.com/alexandremahdhaoui/forge-ci/refs/hea
 docs:
   - name: "usage"
     title: "ci-artifact-container usage"
-    description: "Publish the container images a revision built to a registry."
+    description: "Publish a signed container image to a registry."
     url: "cmd/ci-artifact-container/docs/usage.md"
     tags: ["usage", "artifact"]
     required: true

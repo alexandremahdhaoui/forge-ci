@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -29,7 +30,7 @@ import (
 )
 
 var (
-	ErrUnsigned      = errors.New("nothing was published, because the registry has no signature")
+	ErrUnsigned      = errors.New("nothing was published, because a file waits for its signature")
 	ErrPublicVersion = errors.New("a public version never changes, and these files differ from the files that it holds")
 )
 
@@ -76,7 +77,10 @@ func (c *Controller) publishSubstage(
 				where, ErrUnsigned, out.Reason, sub.Engine)
 		}
 
-		run.Forge = &citypes.ForgeResult{Artifacts: []forge.Artifact{{Name: "registry", Type: "registry", Location: citypes.RegistryFile}}}
+		run.Forge = &citypes.ForgeResult{}
+		for _, file := range out.Unsigned {
+			run.Forge.Artifacts = append(run.Forge.Artifacts, forge.Artifact{Name: path.Base(file), Type: "unsigned", Location: file})
+		}
 	}
 
 	gates, err := c.evaluateGates(ctx, index, sub, run)
@@ -90,7 +94,7 @@ func (c *Controller) publishSubstage(
 }
 
 func waitsForASignature(out citypes.ArtifactOutput) bool {
-	return !out.Published && out.URL == "" && out.Index != ""
+	return len(out.Unsigned) > 0
 }
 
 func aLaterStageUses(p config.Pipeline, stage, engine string) bool {
@@ -293,6 +297,17 @@ func publishes(p config.Pipeline, index engineIndex, stage config.Stage) bool {
 
 func hasArtifactEngine(index engineIndex, stage config.Stage) bool {
 	return slices.ContainsFunc(stage.Substages, func(sub config.Substage) bool { return isArtifactEngine(index, sub.Engine) })
+}
+
+func imageOf(index engineIndex, sub config.Substage) string {
+	engine, err := index.require(sub.Engine, config.PortArtifact)
+	if err != nil {
+		return ""
+	}
+
+	image, _ := engine.Spec["image"].(string)
+
+	return strings.TrimSpace(image)
 }
 
 func isArtifactEngine(index engineIndex, alias string) bool {

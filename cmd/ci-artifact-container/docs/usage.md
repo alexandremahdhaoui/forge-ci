@@ -2,31 +2,38 @@
 
 # ci-artifact-container
 
-**Publish the container images a revision built to a registry.**
+**Publish a signed container image to a registry.**
 
 A forge-ci `artifact` engine.
 
 ## Why it exists
 
-A container is an artifact like a binary, so it is built by a build stage and
-published by a release stage. This is the release half: it filters the artifacts
-the runs produced down to the containers, and pushes each layout under the version
-the core decided.
+A digest is the checksum that names an image. A signature of the digest proves
+who built the image. podman and cosign can check the signature, and this
+engine never publishes an image without one.
 
-It computes no version and reads no tag line. Two authorities over one number is
-how every member of a workspace drifted onto a version line of its own.
+A pipeline needs two substages with this engine. The first substage stands in
+the stage that builds the image, and it writes the labels into the image. The
+substage also copies the list of all platforms and the manifest of each
+platform for the signing step. The job of this stage computes the digest of
+each copied file and signs the digest together with the repository.
+
+The second substage stands in a later stage. The substage checks each signature
+with the keys in publicKeys. The substage pushes the image, then the
+signatures and then the tags, so a tag never names an image without a
+signature.
 
 ## Tools
 
 | Tool | Does |
 |---|---|
 | `declare` | Report the resources this release needs. It needs none. |
-| `publish` | Push every container image the revision built, under the version. |
+| `publish` | Prepare the image for its signature in the stage that builds it, and push the signed image in a later stage. |
 
 ## By hand
 
 ```sh
-echo '{"revision":"3dd48e96ed7e","version":"v0.50.0","artifacts":[{"name":"toolchain","type":"container","location":"file:///w/build/images/toolchain.oci"}],"spec":{"image":"ghcr.io/owner/forge"}}' \
+echo '{"revision":"3dd48e96ed7e","version":"v0.50.0","artifacts":[{"name":"toolchain","type":"container","location":"file:///w/build/images/toolchain.oci"}],"spec":{"image":"ghcr.io/owner/forge","publicKeys":"./factory/public-keys.pem"}}' \
   | ci-artifact-container publish
 ```
 
@@ -40,6 +47,7 @@ engines:
     manager: local
     spec:
       image: <string>
+      publicKeys: <string>
       movingTags: <list of strings>
       labels: <map of string to string>
       tokenEnv: <string>
@@ -47,14 +55,34 @@ engines:
 
 ## Worth knowing
 
+The signature needs an Ed25519 key, because podman reads no ML-DSA key yet. The
+command openssl genpkey -algorithm ed25519 creates the private key, and the
+command openssl pkey -pubout prints the public key. The private key goes into
+a secret, and signature.imageSigningKeySecret of the workflow names this secret. The
+public key goes into the file that publicKeys names. The registry of engines
+needs another key, and forge-ci refuses one key for both.
+
+The registry holds each signature as a small image with the tag
+sha256-DIGEST.sig. The older form of cosign uses the same tags, and cosign 3
+still reads them.
+
 A dirty revision is refused. It was never proven, so publishing it ships
 something nobody can reproduce.
 
-What publishes: every artifact whose type is container. Filtering on the type is
-what keeps a binary out of the registry and a container off the upload path. A
-stage that built no container fails the release rather than publishing nothing
-quietly, because a tag silently left pointing at last week's image is worse than
-a red build.
+The engine publishes one artifact with the type container. A build with no
+container or with two containers fails, because one tag names one image. The
+engine refuses a platform that changed after the build and a signature that
+belongs to no part of the image.
+
+The substage that prepares the image writes the list and each manifest again.
+Only the media types, the sizes, the digests and the platforms stay, so the
+annotations of a base image leave the manifest. The key subject and a list
+inside of the list are refused. The signing step and the engine then compare
+each file with the same form. A file with any other key is refused by the name
+of the key, before a signature and before the push.
+
+A build of bad source code can still name its own bad image, and this image
+gets a signature. The review of the source code protects against this.
 
 The tag is the version, with the factory's prefix in front of it when it has one.
 Nothing else is pinnable: spec.movingTags names convenience tags like "latest"

@@ -247,7 +247,7 @@ func (f *fakeEngines) dispatch(_ context.Context, uri, tool string, in, out any)
 		}
 
 		if f.waitsForASignature {
-			return assign(out, citypes.ArtifactOutput{Reason: "the registry waits for its signature", Index: "{}"})
+			return assign(out, citypes.ArtifactOutput{Reason: "the registry waits for its signature", Unsigned: []string{citypes.RegistryFile}})
 		}
 
 		return assign(out, citypes.ArtifactOutput{

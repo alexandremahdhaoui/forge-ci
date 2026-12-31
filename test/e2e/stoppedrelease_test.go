@@ -383,7 +383,7 @@ func toolchainPipelineYAML(root, statePath, apiBaseURL string) string {
         - name: ci
           signature:
             stage: build
-            secret: KEY
+            registrySigningKeySecret: KEY
       watch: `,
 	).Replace(pipeline) + `targets:
   - alias: build-program

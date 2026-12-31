@@ -224,6 +224,7 @@ type job struct {
 	siblings []job
 	stage    string
 	substage string
+	image    string
 
 	token     bool
 	publishes bool
@@ -279,6 +280,10 @@ func phasedJobs(spec Spec, w WorkflowSpec) ([]job, error) {
 		common := job{
 			gated: true, upload: true, earlier: earlier, stage: stage.Name,
 			token: stage.Publishes, publishes: stage.Publishes, signs: stage.Name == w.Signature.Stage,
+		}
+
+		if images := imagesOf(stage); common.signs && len(images) > 0 {
+			common.image = images[0]
 		}
 
 		var ofStage []job

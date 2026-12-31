@@ -18,6 +18,7 @@ package integration_test
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -39,6 +40,7 @@ import (
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/enginestart"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytest"
 )
 
 var binDir string
@@ -292,22 +294,14 @@ func TestTheStateEngineLeavesUnrelatedDirtyFilesAlone(t *testing.T) {
 	require.Contains(t, status, "untracked.txt", "the operator's new file must still be untracked")
 }
 
-// TestAContainerReleasePublishesOverTheWire runs ci-artifact-container as a
-// real MCP server against a real registry.
-//
-// The wire is where the types are really checked. A container release carries
-// an artifact list, a version and a tag prefix across it, and a field that
-// maps in process and not on the wire is exactly the class of defect this
-// suite exists for: the release engine carried tagPrefix on the wire and
-// dropped it at the boundary, and every unit test passed.
 func TestAContainerReleasePublishesOverTheWire(t *testing.T) {
 	srv := httptest.NewServer(registry.New())
 	defer srv.Close()
 
 	host := strings.TrimPrefix(srv.URL, "http://")
 
-	// The layout the build engine writes: one index over two architectures.
-	layoutPath := filepath.Join(t.TempDir(), "toolchain.oci")
+	root := t.TempDir()
+	layoutPath := filepath.Join(root, "toolchain.oci")
 	require.NoError(t, os.MkdirAll(layoutPath, 0o750))
 
 	idx := v1.ImageIndex(empty.Index)
@@ -332,26 +326,57 @@ func TestAContainerReleasePublishesOverTheWire(t *testing.T) {
 	_, err := layout.Write(layoutPath, idx)
 	require.NoError(t, err)
 
-	var out citypes.ArtifactOutput
+	key := registrytest.NewEd25519Key(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "public-keys.pem"), []byte(key.PublicPEM), 0o600))
 
-	err = caller().Call(context.Background(),
-		"forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-container@v0.1.0",
-		"publish",
-		citypes.ArtifactInput{
-			Revision:  "abc123def456",
-			Version:   "v0.50.0",
-			TagPrefix: "forge",
-			Artifacts: []forge.Artifact{
-				{Name: "forge", Type: "binary", OS: "linux", Arch: "amd64", Location: "build/dist/forge_linux_amd64"},
-				{Name: "toolchain", Type: "container", Location: "file://" + layoutPath},
-			},
-			Spec: map[string]any{
-				"image":      host + "/owner/forge",
-				"movingTags": []any{"latest"},
-			},
-		}, &out)
+	publish := func() citypes.ArtifactOutput {
+		var out citypes.ArtifactOutput
+
+		require.NoError(t, caller().Call(context.Background(),
+			"forge://github.com/alexandremahdhaoui/forge-ci/cmd/ci-artifact-container@v0.1.0",
+			"publish",
+			citypes.ArtifactInput{
+				Revision:  "abc123def456",
+				Version:   "v0.50.0",
+				TagPrefix: "forge",
+				Artifacts: []forge.Artifact{
+					{Name: "forge", Type: "binary", OS: "linux", Arch: "amd64", Location: "build/dist/forge_linux_amd64"},
+					{Name: "toolchain", Type: "container", Location: "file://" + layoutPath},
+				},
+				Spec: map[string]any{
+					"image":      host + "/owner/forge",
+					"movingTags": []any{"latest"},
+					"publicKeys": "./public-keys.pem",
+					"root":       root,
+				},
+			}, &out))
+
+		return out
+	}
+
+	built := publish()
+	require.False(t, built.Published)
+	require.Len(t, built.Unsigned, 3, "the names of the files must survive the wire")
+
+	labelled, err := layout.ImageIndexFromPath(layoutPath)
+	require.NoError(t, err)
+	listDigest, err := labelled.Digest()
+	require.NoError(t, err)
+	platforms, err := labelled.IndexManifest()
 	require.NoError(t, err)
 
+	digests := []v1.Hash{listDigest}
+	for _, platform := range platforms.Manifests {
+		digests = append(digests, platform.Digest)
+	}
+
+	for _, digest := range digests {
+		statement := fmt.Appendf(nil, citypes.ImageStatement, host+"/owner/forge", digest)
+		file := filepath.Join(root, citypes.ImageDir, digest.Algorithm+"-"+digest.Hex+".sig")
+		require.NoError(t, os.WriteFile(file, key.Sign(t, statement), 0o600))
+	}
+
+	out := publish()
 	require.True(t, out.Published)
 	require.Equal(t, host+"/owner/forge:forge-v0.50.0", out.URL,
 		"the prefix must survive the wire, or the image tag and the git tag disagree")
@@ -360,8 +385,6 @@ func TestAContainerReleasePublishesOverTheWire(t *testing.T) {
 		host + "/owner/forge:latest",
 	}, out.Tagged)
 
-	// It is really in the registry, both architectures, with the revision
-	// somebody holding only the image can read back.
 	ref, err := name.ParseReference(out.URL)
 	require.NoError(t, err)
 

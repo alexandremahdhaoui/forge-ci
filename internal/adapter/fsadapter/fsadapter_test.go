@@ -153,6 +153,33 @@ func TestWalkReturnsRelativePathsRecursively(t *testing.T) {
 	require.Equal(t, []string{"a/b/one.json", "a/two.json"}, names)
 }
 
+func TestReadFileInsideNeverLeavesTheDirectory(t *testing.T) {
+	parent := t.TempDir()
+	directory := filepath.Join(parent, "workspace")
+	fs := fsadapter.New()
+	require.NoError(t, fs.WriteFile(filepath.Join(parent, "outside"), []byte("outside")))
+	require.NoError(t, fs.WriteFile(filepath.Join(directory, "inside"), []byte("inside")))
+	require.NoError(t, os.Symlink("inside", filepath.Join(directory, "link")))
+	require.NoError(t, os.Symlink("../outside", filepath.Join(directory, "link-to-a-file-outside")))
+	require.NoError(t, os.Symlink("..", filepath.Join(directory, "link-to-a-directory-outside")))
+
+	for _, path := range []string{"inside", "./inside", "link"} {
+		content, err := fs.ReadFileInside(directory, path)
+		require.NoError(t, err, path)
+		require.Equal(t, "inside", string(content))
+	}
+
+	for _, path := range []string{
+		"../outside", filepath.Join(parent, "outside"), "link-to-a-file-outside", "link-to-a-directory-outside/outside", "nowhere",
+	} {
+		_, err := fs.ReadFileInside(directory, path)
+		require.ErrorContains(t, err, "reading "+path+" inside of "+directory)
+	}
+
+	_, err := fs.ReadFileInside(filepath.Join(parent, "nowhere"), "inside")
+	require.ErrorContains(t, err, "opening the directory")
+}
+
 func TestWalkOfAMissingDirectoryIsEmpty(t *testing.T) {
 	names, err := fsadapter.New().Walk(t.TempDir() + "/absent")
 	require.NoError(t, err)

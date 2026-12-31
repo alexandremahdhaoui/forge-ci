@@ -101,7 +101,7 @@ func TestAJobWithASecretOrAWriteTokenMayNotUseUserNamespaces(t *testing.T) {
 
 	signed := func(s *workflowcontroller.Spec) {
 		s.Secrets = []workflowcontroller.SecretSpec{{Name: "KEY"}}
-		s.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", Secret: "KEY"}
+		s.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", RegistrySigningKeySecret: "KEY"}
 	}
 
 	for name, c := range map[string]struct {

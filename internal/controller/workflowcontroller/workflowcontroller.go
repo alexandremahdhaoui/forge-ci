@@ -179,8 +179,17 @@ type WorkflowSpec struct {
 }
 
 type SignatureSpec struct {
-	Stage  string `json:"stage"`
-	Secret string `json:"secret"`
+	Stage                    string `json:"stage"`
+	RegistrySigningKeySecret string `json:"registrySigningKeySecret"`
+	ImageSigningKeySecret    string `json:"imageSigningKeySecret,omitempty"`
+}
+
+func (s SignatureSpec) secrets() []string {
+	if s.ImageSigningKeySecret == "" {
+		return []string{s.RegistrySigningKeySecret}
+	}
+
+	return []string{s.RegistrySigningKeySecret, s.ImageSigningKeySecret}
 }
 
 const tokenOfTheJob = "GITHUB_TOKEN"
@@ -212,14 +221,21 @@ func (s Spec) checkSignatures() error {
 
 		switch {
 		case given == SignatureSpec{}:
-		case given.Stage == "" || given.Secret == "":
-			return fmt.Errorf("workflow %q: signature needs stage and secret", w.Name)
-		case given.Secret == w.Secret:
-			return fmt.Errorf("workflow %q: every job that publishes gets the secret %s, so it cannot be the key of the signature", w.Name, given.Secret)
+		case given.Stage == "" || given.RegistrySigningKeySecret == "":
+			return fmt.Errorf("workflow %q: signature needs stage and registrySigningKeySecret", w.Name)
+		case given.RegistrySigningKeySecret == given.ImageSigningKeySecret:
+			return fmt.Errorf("workflow %q: signature.registrySigningKeySecret and signature.imageSigningKeySecret both name the secret %s. "+
+				"Images need an own key, because a changed build could hide the text of an image signature in the registry", w.Name, given.ImageSigningKeySecret)
+		case slices.Contains(given.secrets(), w.Secret):
+			return fmt.Errorf("workflow %q: every job that publishes gets the secret %s, so it cannot be the key of the signature", w.Name, w.Secret)
 		case w.Kind != KindCommand || s.Jobs != JobsPerStage:
 			return fmt.Errorf("workflow %q: signature requires kind: %s and jobs: %s", w.Name, KindCommand, JobsPerStage)
-		case !s.declares(given.Secret):
-			return fmt.Errorf("workflow %q: signature names the secret %q, and the list secrets does not declare it", w.Name, given.Secret)
+		}
+
+		for _, secret := range given.secrets() {
+			if secret != "" && !s.declares(secret) {
+				return fmt.Errorf("workflow %q: signature names the secret %q, and the list secrets does not declare it", w.Name, secret)
+			}
 		}
 	}
 

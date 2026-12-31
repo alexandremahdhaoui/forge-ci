@@ -20,10 +20,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/containeradapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/containercontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
+
+func controller() *containercontroller.Controller {
+	return containercontroller.New(&containeradapter.Remote{}, fsadapter.New())
+}
 
 func input(spec map[string]any, artifacts ...forge.Artifact) citypes.ArtifactInput {
 	return citypes.ArtifactInput{
@@ -41,14 +47,14 @@ func image(name, location string) forge.Artifact {
 func TestThePublishedTagIsTheVersionAndNothingElse(t *testing.T) {
 	t.Parallel()
 
-	plan, err := containercontroller.New().Plan(input(
+	plan, err := controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge"},
 		image("toolchain", "file:///w/build/images/toolchain.oci"),
 	))
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"ghcr.io/owner/forge:v0.50.0"}, plan.Tags)
-	assert.Equal(t, []string{"/w/build/images/toolchain.oci"}, plan.Layouts)
+	assert.Equal(t, "/w/build/images/toolchain.oci", plan.Layout)
 }
 
 // A prefix is a namespace for the case where one repo is released by more
@@ -61,7 +67,7 @@ func TestThePrefixReachesTheImageTag(t *testing.T) {
 		image("toolchain", "file:///w/toolchain.oci"))
 	in.TagPrefix = "forge"
 
-	plan, err := containercontroller.New().Plan(in)
+	plan, err := controller().Plan(in)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ghcr.io/owner/forge:forge-v0.50.0"}, plan.Tags)
 }
@@ -71,7 +77,7 @@ func TestThePrefixReachesTheImageTag(t *testing.T) {
 func TestMovingTagsFollowTheVersionAndPointAtTheSameIndex(t *testing.T) {
 	t.Parallel()
 
-	plan, err := containercontroller.New().Plan(input(
+	plan, err := controller().Plan(input(
 		map[string]any{
 			"image":      "ghcr.io/owner/forge",
 			"movingTags": []any{"latest", "edge", "latest", ""},
@@ -92,14 +98,14 @@ func TestMovingTagsFollowTheVersionAndPointAtTheSameIndex(t *testing.T) {
 func TestOnlyContainerArtifactsArePublished(t *testing.T) {
 	t.Parallel()
 
-	plan, err := containercontroller.New().Plan(input(
+	plan, err := controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge"},
 		forge.Artifact{Name: "forge", Type: "binary", Location: "build/dist/forge_linux_amd64"},
 		image("toolchain", "file:///w/toolchain.oci"),
 		forge.Artifact{Name: "docs", Type: "file", Location: "docs/index.html"},
 	))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/w/toolchain.oci"}, plan.Layouts)
+	assert.Equal(t, "/w/toolchain.oci", plan.Layout)
 }
 
 // A tag silently left pointing at last week's image is worse than a red
@@ -107,7 +113,7 @@ func TestOnlyContainerArtifactsArePublished(t *testing.T) {
 func TestAReleaseWithNoContainerBuiltIsRefused(t *testing.T) {
 	t.Parallel()
 
-	_, err := containercontroller.New().Plan(input(
+	_, err := controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge"},
 		forge.Artifact{Name: "forge", Type: "binary", Location: "build/dist/forge_linux_amd64"},
 	))
@@ -120,7 +126,7 @@ func TestAReleaseWithNoContainerBuiltIsRefused(t *testing.T) {
 func TestAContainerArtifactThatIsNotALocalLayoutIsRefused(t *testing.T) {
 	t.Parallel()
 
-	_, err := containercontroller.New().Plan(input(
+	_, err := controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge"},
 		image("toolchain", "ghcr.io/somebody/else:v1"),
 	))
@@ -131,13 +137,13 @@ func TestAContainerArtifactThatIsNotALocalLayoutIsRefused(t *testing.T) {
 func TestTheImageIsRequiredAndCarriesNoTag(t *testing.T) {
 	t.Parallel()
 
-	_, err := containercontroller.New().Plan(input(
+	_, err := controller().Plan(input(
 		map[string]any{}, image("toolchain", "file:///w/toolchain.oci")))
 	require.ErrorIs(t, err, containercontroller.ErrImage)
 
 	// A tag in the image name would be a second authority over what the
 	// release is called, and the two would disagree the moment they differ.
-	_, err = containercontroller.New().Plan(input(
+	_, err = controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge:latest"},
 		image("toolchain", "file:///w/toolchain.oci")))
 	require.ErrorIs(t, err, containercontroller.ErrImage)
@@ -145,7 +151,7 @@ func TestTheImageIsRequiredAndCarriesNoTag(t *testing.T) {
 
 	// A digest in the name is the same mistake, and it also pins bytes the
 	// release did not build.
-	_, err = containercontroller.New().Plan(input(
+	_, err = controller().Plan(input(
 		map[string]any{"image": "ghcr.io/owner/forge@sha256:abc"},
 		image("toolchain", "file:///w/toolchain.oci")))
 	require.ErrorIs(t, err, containercontroller.ErrImage)
@@ -162,7 +168,7 @@ func TestARegistryPortIsNotATag(t *testing.T) {
 		"ghcr.io/owner/forge",
 		"forge",
 	} {
-		plan, err := containercontroller.New().Plan(input(
+		plan, err := controller().Plan(input(
 			map[string]any{"image": name},
 			image("toolchain", "file:///w/toolchain.oci")))
 		require.NoError(t, err, "image %q", name)
@@ -180,11 +186,11 @@ func TestADirtyOrMissingRevisionIsRefused(t *testing.T) {
 		image("toolchain", "file:///w/toolchain.oci"))
 
 	in.Revision = "abc123-dirty"
-	_, err := containercontroller.New().Plan(in)
+	_, err := controller().Plan(in)
 	require.ErrorIs(t, err, containercontroller.ErrDirty)
 
 	in.Revision = ""
-	_, err = containercontroller.New().Plan(in)
+	_, err = controller().Plan(in)
 	require.ErrorIs(t, err, containercontroller.ErrRevision)
 }
 
@@ -195,7 +201,7 @@ func TestAVersionThatIsNotSemverIsRefused(t *testing.T) {
 		image("toolchain", "file:///w/toolchain.oci"))
 	in.Version = "latest"
 
-	_, err := containercontroller.New().Plan(in)
+	_, err := controller().Plan(in)
 	require.ErrorIs(t, err, containercontroller.ErrVersion)
 }
 
@@ -204,7 +210,7 @@ func TestAVersionThatIsNotSemverIsRefused(t *testing.T) {
 func TestTheVersionAndRevisionAreLabelledAndTheInstanceWins(t *testing.T) {
 	t.Parallel()
 
-	plan, err := containercontroller.New().Plan(input(
+	plan, err := controller().Plan(input(
 		map[string]any{
 			"image": "ghcr.io/owner/forge",
 			"labels": map[string]any{
@@ -225,7 +231,7 @@ func TestTheVersionAndRevisionAreLabelledAndTheInstanceWins(t *testing.T) {
 func TestDeclareOwnsNothing(t *testing.T) {
 	t.Parallel()
 
-	out, err := containercontroller.New().Declare(nil)
+	out, err := controller().Declare(nil)
 	require.NoError(t, err)
 	assert.Empty(t, out.Resources, "a release writes to somebody else's registry")
 }

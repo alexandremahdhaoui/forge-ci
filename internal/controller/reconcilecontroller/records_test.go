@@ -174,6 +174,21 @@ func TestAnEngineLearnsWhichStagePublishesAndWhatEachSubstageReads(t *testing.T)
 	require.Empty(t, stages[2].Substages[1].Uses, "no list reads nothing beside an artifact engine")
 }
 
+func TestAnEngineLearnsTheRepositoryOfTheImageFromThePipeline(t *testing.T) {
+	p := pipeline(stage("build", substage("default", []string{"build"})), releaseStage())
+	for i := range p.Engines {
+		p.Engines[i].Spec = map[string]any{"image": " ghcr.io/owner/forge "}
+	}
+
+	engines := newFakeEngines(t)
+	_, err := reconcile(t, engines.caller(), gitAt(t, "abc123", "v0.1.9"), clock()).
+		Apply(t.Context(), p, t.TempDir(), reconcilecontroller.Options{Phase: reconcilecontroller.PhaseSelfReconcile})
+	require.NoError(t, err)
+
+	require.Empty(t, engines.stages[0].Substages[0].Image, "only an artifact engine publishes an image")
+	require.Equal(t, "ghcr.io/owner/forge", engines.stages[1].Substages[0].Image)
+}
+
 func builtTool() citypes.RunOutput {
 	return citypes.RunOutput{Status: citypes.StatusPassed, Forge: &citypes.ForgeResult{Artifacts: []forge.Artifact{
 		{Name: "tool", Type: "binary", OS: "linux", Arch: "amd64", Location: "forge-ci-artifact://rev/golden-rust/tool"},

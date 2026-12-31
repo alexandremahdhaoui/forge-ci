@@ -42,6 +42,27 @@ const (
 
 	RegistryInArtifactDir = "registry/index.json"
 	RegistryFile          = ArtifactDir + "/" + RegistryInArtifactDir
+
+	ImageDir      = ArtifactDir + "/images"
+	ImageListFile = ImageDir + "/index.json"
+
+	ImageStatement = `{"critical":{"identity":{"docker-reference":"%s"},"image":{"docker-manifest-digest":"%s"},"type":"cosign container image signature"},"optional":{}}`
+
+	ImageKey  = `"[A-Za-z.]+":`
+	ImageKeys = `"(schemaVersion|mediaType|manifests|config|layers|size|digest|platform|architecture|os|variant|artifactType)":`
+
+	ImageListForm = `[{]"schemaVersion":2,"mediaType":"application/vnd[.]oci[.]image[.]index[.]v1[+]json","manifests":\[` +
+		imageListEntry + `(,` + imageListEntry + `)*\][}]`
+	ImagePlatformForm = `[{]"schemaVersion":2,"mediaType":"` + imagePlatformType + `",` +
+		`"config":[{]"mediaType":"` + imageConfigType + `",` + imageContent + `[}],` +
+		`"layers":\[(` + imageLayer + `(,` + imageLayer + `)*)?\][}]`
+
+	imageContent      = `"size":[0-9]+,"digest":"sha256:[0-9a-f]{64}"`
+	imagePlatformType = `application/vnd[.](oci[.]image[.]manifest[.]v1|docker[.]distribution[.]manifest[.]v2)[+]json`
+	imageListEntry    = `[{]"mediaType":"` + imagePlatformType + `",` + imageContent +
+		`(,"platform":[{]"architecture":"[a-z0-9_]+","os":"[a-z0-9]+"(,"variant":"[a-z0-9.]+")?[}])?(,"artifactType":"` + imageConfigType + `")?[}]`
+	imageConfigType = `application/vnd[.](oci[.]image[.]config|docker[.]container[.]image)[.]v1[+]json`
+	imageLayer      = `[{]"mediaType":"application/vnd[.](oci[.]image[.]layer[.]v1[.]tar([+](gzip|zstd))?|docker[.]image[.]rootfs[.]diff[.]tar([.]gzip)?)",` + imageContent + `[}]`
 )
 
 var SemverTag = regexp.MustCompile(`^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`)
@@ -112,6 +133,7 @@ type DeclaredSubstage struct {
 	DisplayName string   `json:"displayName,omitempty"`
 	Needs       []string `json:"needs,omitempty"`
 	Uses        []string `json:"uses,omitempty"`
+	Image       string   `json:"image,omitempty"`
 }
 
 type DeclaredRepo struct {
@@ -229,6 +251,7 @@ type ArtifactOutput struct {
 	Reason    string   `json:"reason,omitempty" jsonschema:"Why it did not publish"`
 	Tagged    []string `json:"tagged,omitempty" jsonschema:"Repos that carry the tag now"`
 	Index     string   `json:"index,omitempty" jsonschema:"The staged distribution index as JSON text"`
+	Unsigned  []string `json:"unsigned,omitempty" jsonschema:"Files below the root that wait for a signature"`
 }
 
 type ArtifactPutInput struct {

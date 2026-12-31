@@ -51,7 +51,7 @@ func pipelineWithTokens() workflowcontroller.Spec {
 	spec.Workflows[0].Token = true
 	spec.Workflows[0].Packages = true
 	spec.Workflows[0].ReportFailure = true
-	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", Secret: "SIGNING_KEY"}
+	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", RegistrySigningKeySecret: "SIGNING_KEY"}
 
 	return spec
 }

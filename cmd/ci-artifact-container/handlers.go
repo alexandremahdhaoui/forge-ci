@@ -17,24 +17,18 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"log"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/containeradapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/containercontroller"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge/pkg/forge"
 )
 
-var errPublicImage = errors.New("one version is one image, and a public version never changes, so nothing was pushed")
-
 func NewHandlers() Handlers {
-	ctrl := containercontroller.New()
-
 	return Handlers{
 		Declare: func(_ context.Context, in DeclareInput) (*DeclareOutput, error) {
-			out, err := ctrl.Declare(in.Spec)
+			out, err := controllerFor(in.Spec).Declare(in.Spec)
 			if err != nil {
 				return nil, err
 			}
@@ -47,7 +41,7 @@ func NewHandlers() Handlers {
 				return nil, err
 			}
 
-			out, err := publish(ctx, ctrl, registryFor(in.Spec), citypes.ArtifactInput{
+			out, err := controllerFor(in.Spec).Publish(ctx, citypes.ArtifactInput{
 				Revision:  in.Revision,
 				Version:   in.Version,
 				TagPrefix: in.TagPrefix,
@@ -64,9 +58,14 @@ func NewHandlers() Handlers {
 				Url:       out.URL,
 				Reason:    out.Reason,
 				Tagged:    out.Tagged,
+				Unsigned:  out.Unsigned,
 			}, nil
 		},
 	}
+}
+
+func controllerFor(spec map[string]any) *containercontroller.Controller {
+	return containercontroller.New(registryFor(spec), fsadapter.New())
 }
 
 func tokenEnv(spec map[string]any) string {
@@ -80,63 +79,6 @@ func tokenEnv(spec map[string]any) string {
 
 func registryFor(spec map[string]any) containeradapter.Registry {
 	return &containeradapter.Remote{Token: citypes.SecretFromEnv(tokenEnv(spec))}
-}
-
-func publish(
-	ctx context.Context,
-	ctrl *containercontroller.Controller,
-	registry containeradapter.Registry,
-	in citypes.ArtifactInput,
-) (citypes.ArtifactOutput, error) {
-	plan, err := ctrl.Plan(in)
-	if err != nil {
-		return citypes.ArtifactOutput{Reason: err.Error()}, err
-	}
-
-	out := citypes.ArtifactOutput{Tagged: []string{}}
-
-	if err := refuseToChangeAPublicImage(ctx, registry, plan); err != nil {
-		return out, fmt.Errorf("publishing %s: %w", plan.Image, err)
-	}
-
-	for _, path := range plan.Layouts {
-		log.Printf("publishing %s as %v", path, plan.Tags)
-
-		if err := registry.Push(ctx, path, plan.Tags, plan.Labels); err != nil {
-			return out, fmt.Errorf("publishing %s: %w", plan.Image, err)
-		}
-	}
-
-	out.Published = true
-	out.URL = plan.Tags[0]
-	out.Tagged = plan.Tags
-
-	return out, nil
-}
-
-func refuseToChangeAPublicImage(ctx context.Context, registry containeradapter.Registry, plan containercontroller.Plan) error {
-	version := plan.Tags[0]
-
-	held, err := registry.Held(ctx, version)
-	if err != nil {
-		return err
-	}
-
-	for _, path := range plan.Layouts {
-		built, err := containeradapter.DigestOf(path, plan.Labels)
-		if err != nil {
-			return err
-		}
-
-		if held != "" && held != built {
-			return fmt.Errorf("%w. %s has the digest %s, and the image at %s has the digest %s",
-				errPublicImage, version, held, path, built)
-		}
-
-		held = built
-	}
-
-	return nil
 }
 
 func toArtifacts(in []ForgeArtifact) ([]forge.Artifact, error) {

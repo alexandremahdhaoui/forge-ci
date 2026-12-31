@@ -25,6 +25,7 @@ import (
 
 type FS interface {
 	ReadFile(path string) ([]byte, error)
+	ReadFileInside(directory, path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
 	MkdirAll(path string) error
 	Mode(path string) (mode os.FileMode, err error)
@@ -49,6 +50,22 @@ func (OS) ReadFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+
+	return data, nil
+}
+
+func (OS) ReadFileInside(directory, path string) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Clean(directory))
+	if err != nil {
+		return nil, fmt.Errorf("opening the directory %s: %w", directory, err)
+	}
+
+	defer func() { _ = root.Close() }()
+
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s inside of %s: %w", path, directory, err)
 	}
 
 	return data, nil

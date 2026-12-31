@@ -78,6 +78,7 @@ func NewHandlers() Handlers {
 				Reason:    out.Reason,
 				Tagged:    out.Tagged,
 				Index:     out.Index,
+				Unsigned:  out.Unsigned,
 			}, nil
 		},
 	}

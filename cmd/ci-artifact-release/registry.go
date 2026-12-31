@@ -114,7 +114,7 @@ func (r registry) waitForSignature(out citypes.ArtifactOutput, build func(create
 		return out, fmt.Errorf("writing the registry: %w", err)
 	}
 
-	out.Index = string(index)
+	out.Unsigned = []string{citypes.RegistryFile}
 	out.Reason = fmt.Sprintf("%s has no signature yet, missing %s", r.file, engineregistry.SignatureFile)
 
 	return out, r.write(index)

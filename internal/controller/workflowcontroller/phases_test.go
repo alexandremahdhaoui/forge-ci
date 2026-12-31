@@ -82,7 +82,7 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 			"workflows": []any{map[string]any{
 				"name": "ci", "kind": "command", "secret": "TOKEN", "command": "forge-ci apply",
 				"on":        map[string]any{"events": []any{"member-pushed"}},
-				"signature": map[string]any{"stage": "index", "secret": "SIGNING_KEY"},
+				"signature": map[string]any{"stage": "index", "registrySigningKeySecret": "SIGNING_KEY"},
 			}},
 		}
 	}
@@ -103,15 +103,40 @@ func TestTheSignatureNeedsItsDeclarationAndItsOwnJob(t *testing.T) {
 		require.ErrorContains(t, err, `signature names the secret "SIGNING_KEY", and the list secrets does not declare it`)
 	}
 
+	for imageSecret, want := range map[string]string{
+		"IMAGE_KEY":   `signature names the secret "IMAGE_KEY", and the list secrets does not declare it`,
+		"TOKEN":       "every job that publishes gets the secret TOKEN",
+		"SIGNING_KEY": "signature.registrySigningKeySecret and signature.imageSigningKeySecret both name the secret SIGNING_KEY",
+	} {
+		images := spec("stage", declared)
+		images["workflows"].([]any)[0].(map[string]any)["signature"] = map[string]any{
+			"stage": "index", "registrySigningKeySecret": "SIGNING_KEY", "imageSigningKeySecret": imageSecret,
+		}
+
+		_, err = workflowcontroller.ParseSpec(images)
+		require.ErrorContains(t, err, want)
+
+		images["secrets"] = append(declared, map[string]any{"name": "IMAGE_KEY", "fromEnv": "IMAGE_KEY"})
+		_, err = workflowcontroller.ParseSpec(images)
+		require.Equal(t, imageSecret == "IMAGE_KEY", err == nil, "%v", err)
+	}
+
 	shared := spec("stage", another)
 	workflow := shared["workflows"].([]any)[0].(map[string]any)
-	workflow["signature"] = map[string]any{"stage": "index", "secret": "TOKEN"}
+	workflow["signature"] = map[string]any{"stage": "index", "registrySigningKeySecret": "TOKEN"}
 	_, err = workflowcontroller.ParseSpec(shared)
 	require.ErrorContains(t, err, "every job that publishes gets the secret TOKEN")
 
 	workflow["signature"] = map[string]any{"stage": "index"}
 	_, err = workflowcontroller.ParseSpec(shared)
-	require.ErrorContains(t, err, "signature needs stage and secret")
+	require.ErrorContains(t, err, "signature needs stage and registrySigningKeySecret")
+
+	for _, old := range []string{"secret", "imageSecret"} {
+		workflow["signature"] = map[string]any{"stage": "index", "registrySigningKeySecret": "SIGNING_KEY", old: "SIGNING_KEY"}
+		_, err = workflowcontroller.ParseSpec(shared)
+		require.ErrorContains(t, err, old)
+		require.ErrorContains(t, err, "parsing the spec")
+	}
 }
 
 func TestPhasesRenderOneJobPerStageGatedOnTheEvaluation(t *testing.T) {

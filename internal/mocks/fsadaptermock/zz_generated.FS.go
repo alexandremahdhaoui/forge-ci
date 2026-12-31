@@ -524,6 +524,74 @@ func (_c *MockFS_ReadFile_Call) RunAndReturn(run func(path string) ([]byte, erro
 	return _c
 }
 
+// ReadFileInside provides a mock function for the type MockFS
+func (_mock *MockFS) ReadFileInside(directory string, path string) ([]byte, error) {
+	ret := _mock.Called(directory, path)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadFileInside")
+	}
+
+	var r0 []byte
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string, string) ([]byte, error)); ok {
+		return returnFunc(directory, path)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string, string) []byte); ok {
+		r0 = returnFunc(directory, path)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]byte)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(string, string) error); ok {
+		r1 = returnFunc(directory, path)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFS_ReadFileInside_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadFileInside'
+type MockFS_ReadFileInside_Call struct {
+	*mock.Call
+}
+
+// ReadFileInside is a helper method to define mock.On call
+//   - directory string
+//   - path string
+func (_e *MockFS_Expecter) ReadFileInside(directory any, path any) *MockFS_ReadFileInside_Call {
+	return &MockFS_ReadFileInside_Call{Call: _e.mock.On("ReadFileInside", directory, path)}
+}
+
+func (_c *MockFS_ReadFileInside_Call) Run(run func(directory string, path string)) *MockFS_ReadFileInside_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFS_ReadFileInside_Call) Return(bytes []byte, err error) *MockFS_ReadFileInside_Call {
+	_c.Call.Return(bytes, err)
+	return _c
+}
+
+func (_c *MockFS_ReadFileInside_Call) RunAndReturn(run func(directory string, path string) ([]byte, error)) *MockFS_ReadFileInside_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Remove provides a mock function for the type MockFS
 func (_mock *MockFS) Remove(path string) error {
 	ret := _mock.Called(path)

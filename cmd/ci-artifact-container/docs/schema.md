@@ -7,6 +7,7 @@ The `spec` block on this engine's entry in `forge-ci.yaml`.
 | Key | Type | Required | Means |
 |---|---|---|---|
 | `image` | string | yes | The registry repository, with NO tag. The tag is the version, which the core decides. |
+| `publicKeys` | string | yes | A file below the root of the workspace with the public keys that check the signature of the image, in PEM format. One of them must be an Ed25519 key, and the engine ignores every key of another kind. The engine refuses a link that leaves the workspace. |
 | `movingTags` | list of strings | no | Convenience tags that point at the same index and move on every release, like "latest". Never something to pin. |
 | `labels` | map of string to string | no | Labels written into every architecture's config. The version and the revision are written already. |
 | `tokenEnv` | string | no | Environment variable holding the registry token. Defaults to GITHUB_TOKEN. |

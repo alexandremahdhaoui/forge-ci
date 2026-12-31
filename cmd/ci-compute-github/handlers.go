@@ -215,7 +215,7 @@ func toStages(in []DeclaredStage) []citypes.DeclaredStage {
 		subs := make([]citypes.DeclaredSubstage, 0, len(s.Substages))
 		for _, sub := range s.Substages {
 			subs = append(subs, citypes.DeclaredSubstage{
-				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: sub.Uses,
+				Name: sub.Name, DisplayName: sub.DisplayName, Needs: sub.Needs, Uses: sub.Uses, Image: sub.Image,
 			})
 		}
 

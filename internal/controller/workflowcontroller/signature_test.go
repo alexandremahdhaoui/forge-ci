@@ -66,7 +66,7 @@ func (j renderedJob) step(t *testing.T, name string) (int, renderedStep) {
 func signedSpec() workflowcontroller.Spec {
 	spec := phasedSpec()
 	spec.Carry.Compression = workflowcontroller.CompressionNone
-	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", Secret: "SIGNING_KEY"}
+	spec.Workflows[0].Signature = workflowcontroller.SignatureSpec{Stage: "build", RegistrySigningKeySecret: "SIGNING_KEY"}
 
 	return spec
 }
@@ -215,7 +215,13 @@ type buildJob struct {
 func finishedBuild(t *testing.T) buildJob {
 	t.Helper()
 
-	_, step := renderedJobs(t, signedSpec())["build"].step(t, "Sign what this job built")
+	return finishedBuildOf(t, signedSpec())
+}
+
+func finishedBuildOf(t *testing.T, spec workflowcontroller.Spec) buildJob {
+	t.Helper()
+
+	_, step := renderedJobs(t, spec)["build"].step(t, "Sign what this job built")
 	job := buildJob{t: t, directory: t.TempDir(), script: strings.ReplaceAll(step.Env["SCRIPT"], "${{ needs.evaluate.outputs.revision }}", "abc")}
 
 	job.writes(".forge-ci/carried/built-build.tar", "the programs")
@@ -233,7 +239,7 @@ func (j buildJob) writes(name, content string) {
 	require.NoError(j.t, os.WriteFile(file, []byte(content), 0o600))
 }
 
-func (j buildJob) signs(key string) (string, error) {
+func (j buildJob) signs(key string, variables ...string) (string, error) {
 	j.t.Helper()
 
 	home := j.t.TempDir()
@@ -241,7 +247,7 @@ func (j buildJob) signs(key string) (string, error) {
 	script, err := scriptWithItsHomeAt(home, j.script)
 	require.NoError(j.t, err)
 
-	return shell(home, j.directory, `eval "$SCRIPT"`, "SIGNING_KEY="+key, "SCRIPT="+script)
+	return shell(home, j.directory, `eval "$SCRIPT"`, append(variables, "SIGNING_KEY="+key, "SCRIPT="+script)...)
 }
 
 func TestTheSignatureProvesTheFilesTheRecordAndTheRegistry(t *testing.T) {
