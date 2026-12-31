@@ -17,12 +17,15 @@
 package e2e_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/artifactdircontroller"
+	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
+	"github.com/alexandremahdhaoui/forge/pkg/registrytypes"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,7 +59,7 @@ func (s stoppedRelease) movesToAnotherMachine(t *testing.T) {
 
 	require.NoError(t, os.RemoveAll(filepath.Join(s.root, artifactdircontroller.ArtifactDir)))
 	require.NoError(t, os.RemoveAll(s.repo))
-	mustRun(t, s.root, "git", "clone", s.origin, "demo-repo")
+	mustRun(t, s.root, "git", "clone", s.origin, s.repo)
 	require.NoError(t, os.WriteFile(filepath.Join(s.repo, ".envrc"), nil, 0o600))
 }
 
@@ -364,4 +367,148 @@ func TestAnOlderRunWhoseOwnReleaseIsCompleteChangesNothingWhenItStartsAgain(t *t
 	out, err = s.apply(t)
 	require.NoError(t, err, out)
 	require.Equal(t, "v0.1.3", s.fake.releases["owner/demo-repo"], "the next release needs no help")
+}
+
+const toolchainHome = "forge-self-factory"
+
+func toolchainPipelineYAML(root, statePath, apiBaseURL string) string {
+	pipeline, _, _ := strings.Cut(releasePipelineYAML(root, statePath, apiBaseURL), "targets:\n")
+
+	return strings.NewReplacer(
+		"      assets: [\"demo-repo/build/dist/extra-tool_linux_*\"]\n", "",
+		"owner/demo-repo", "alexandremahdhaoui/"+toolchainHome,
+		"demo-repo", toolchainHome,
+		"    spec:\n      watch: ", `    spec:
+      workflows:
+        - name: ci
+          signature:
+            stage: build
+            secret: KEY
+      watch: `,
+	).Replace(pipeline) + `targets:
+  - alias: build-program
+    binary: forge
+    args:
+      - build
+      - demo-tool
+    in:
+      - forge-self-factory
+  - alias: build-image
+    binary: forge
+    args:
+      - build
+      - image-tool
+    in:
+      - forge-self-factory
+stages:
+  - name: build
+    promotion: all-pass
+    substages:
+      - name: programs
+        engine: here
+        targets:
+          - build-program
+      - name: image
+        engine: here
+        needs:
+          - programs
+        targets:
+          - build-image
+      - name: registry
+        engine: publish
+        uses: []
+        needs:
+          - programs
+          - image
+  - name: release
+    promotion: all-pass
+    substages:
+      - name: publish
+        engine: publish
+        uses:
+          - build/programs
+`
+}
+
+func toolchainForgeYAML() string {
+	head, afterName, _ := strings.Cut(releaseForgeYAML, "  - name: demo-tool\n")
+	entry, _, _ := strings.Cut(afterName, "\ntest:\n")
+	entry = "  - name: demo-tool\n" + entry
+
+	return head + entry + strings.ReplaceAll(entry, "demo-tool", "image-tool")
+}
+
+func (s stoppedRelease) registryAfter(t *testing.T, stage, revision string) (names []string, out string, err error) {
+	t.Helper()
+
+	out, err = run(t, s.root, "forge-ci", "apply", "--config", "forge-ci.yaml", "--root", ".", "--phase", "stages", "--stage", stage, "--revision", revision)
+
+	content, errOfRead := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(citypes.RegistryFile)))
+	require.NoError(t, errOfRead, out)
+
+	var index registrytypes.Index
+	require.NoError(t, json.Unmarshal(content, &index))
+	require.Equal(t, revision, index.Revision)
+
+	for _, tool := range index.Tools {
+		names = append(names, tool.Name)
+	}
+
+	return names, out, err
+}
+
+func TestAStoppedToolchainReleaseSignsAndPublishesTheSameProgramsInEveryRun(t *testing.T) {
+	s := stoppedRelease{fake: newReleaseFake(t), root: allowedRoot(t)}
+	s.repo = filepath.Join(s.root, toolchainHome)
+	s.origin = filepath.Join(s.root, "remotes", toolchainHome+".git")
+
+	require.NoError(t, os.MkdirAll(s.repo, 0o750))
+	require.NoError(t, os.MkdirAll(s.origin, 0o750))
+	mustRun(t, s.origin, "git", "init", "--bare", "-b", "main")
+	mustRun(t, s.repo, "git", "init", "-b", "main")
+	mustRun(t, s.repo, "git", "remote", "add", "origin", s.origin)
+
+	for name, content := range map[string]string{
+		"forge.yaml": toolchainForgeYAML(), ".envrc": "", ".gitignore": "/.forge/\n.envrc\n/build/\n", "README.md": "one",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(s.repo, name), []byte(content), 0o600))
+	}
+
+	mustRun(t, s.repo, "git", "add", ".")
+	mustRun(t, s.repo, "git", "commit", "-m", "feat: first")
+	mustRun(t, s.repo, "git", "tag", "v0.74.0")
+	require.NoError(t, os.WriteFile(filepath.Join(s.root, "forge-ci.yaml"),
+		[]byte(toolchainPipelineYAML(s.root, filepath.Join(s.root, "state"), s.fake.server.URL)), 0o600))
+	mustRun(t, s.root, "forge-ci", "bootstrap", "--config", "forge-ci.yaml", "--root", ".")
+
+	commit, revision := s.commitAndEvaluate(t, "fix: the door")
+	s.signsAndPublishesOnlyTheDemoTool(t, revision)
+
+	_, next := s.commitAndEvaluate(t, "fix: the window")
+	require.Equal(t, revision, next, "the next run completes the stopped revision")
+
+	s.movesToAnotherMachine(t)
+	mustRun(t, s.repo, "git", "switch", "--detach", commit)
+	s.signsAndPublishesOnlyTheDemoTool(t, revision)
+}
+
+func (s stoppedRelease) signsAndPublishesOnlyTheDemoTool(t *testing.T, revision string) {
+	t.Helper()
+
+	signed, out, err := s.registryAfter(t, "build", revision)
+	require.NoError(t, err, out)
+	require.Equal(t, []string{"demo-tool"}, signed)
+
+	published, out, err := s.registryAfter(t, "release", revision)
+	require.Error(t, err, out)
+	require.Contains(t, out, "missing index.json.sig")
+	require.Equal(t, signed, published)
+
+	signature := filepath.Join(s.root, filepath.FromSlash(citypes.RegistryFile)) + ".sig"
+	require.NoError(t, os.WriteFile(signature, []byte("no test holds the private key"), 0o600))
+
+	_, out, err = s.registryAfter(t, "release", revision)
+	require.Error(t, err, out)
+	require.Contains(t, out, "bad signature")
+	require.Contains(t, out, "the next run completes release v0.74.1 first")
 }

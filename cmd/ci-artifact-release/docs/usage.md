@@ -92,13 +92,17 @@ the engine never deletes a draft.
 forge reads its registry of engines from the releases of forge-self-factory. In
 this repository the engine needs two stages. The stage that builds writes
 .forge-ci/artifacts/registry/index.json with the address, the kind and the
-programs of every engine, sends no request and publishes nothing. The same job
+programs of every engine, sends no request and publishes nothing. The registry
+names exactly the programs of the substages that the publishing substage lists
+under uses. A program that a substage builds only for a container image stays out
+of the registry and out of the release. The job of the building stage then
 writes the signature index.json.sig. The stage that publishes checks the
 signature with the first public key of forge, compares the registry with the
 programs, and then publishes both files. The engine never sees the private key.
 
 A release of forge-self-factory fails before its first write in these cases. The
-signature is wrong or comes from another key. A program changed after the signature.
+signature is wrong or comes from another key. The registry does not fit the programs
+of the release, and the error names the first difference with both values.
 The release before has no signature although forge expects one. An engine stands in
 a private repository. A program and an engine have one name and come from two
 repositories.

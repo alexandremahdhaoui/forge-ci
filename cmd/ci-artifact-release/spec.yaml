@@ -115,7 +115,13 @@ notes: 'A dirty revision is refused. It was never proven, so releasing it publis
 
   .forge-ci/artifacts/registry/index.json with the address, the kind and the
 
-  programs of every engine, sends no request and publishes nothing. The same job
+  programs of every engine, sends no request and publishes nothing. The registry
+
+  names exactly the programs of the substages that the publishing substage lists
+
+  under uses. A program that a substage builds only for a container image stays out
+
+  of the registry and out of the release. The job of the building stage then
 
   writes the signature index.json.sig. The stage that publishes checks the
 
@@ -126,7 +132,9 @@ notes: 'A dirty revision is refused. It was never proven, so releasing it publis
 
   A release of forge-self-factory fails before its first write in these cases. The
 
-  signature is wrong or comes from another key. A program changed after the signature.
+  signature is wrong or comes from another key. The registry does not fit the programs
+
+  of the release, and the error names the first difference with both values.
 
   The release before has no signature although forge expects one. An engine stands in
 

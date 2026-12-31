@@ -107,6 +107,9 @@ func newReleaseFake(t *testing.T) *releaseFake {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"private": false}`))
+	})
 	mux.HandleFunc("DELETE /repos/{owner}/{repo}/releases/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.Atoi(r.PathValue("id"))
 		require.NoError(t, err)
