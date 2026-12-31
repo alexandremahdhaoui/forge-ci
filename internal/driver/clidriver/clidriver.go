@@ -44,11 +44,6 @@ var (
 	ErrNoVerify = errors.New("this build cannot verify a signature")
 )
 
-var retiredPhases = map[string]string{
-	"reconcile": reconcilecontroller.PhaseSelfReconcile,
-	"intent":    reconcilecontroller.PhaseEvaluate,
-}
-
 type Reconciler interface {
 	Bootstrap(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)
 	Apply(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)
@@ -247,10 +242,6 @@ func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reco
 
 	if err := fs.Parse(args); err != nil {
 		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf("parsing flags: %w", err)
-	}
-
-	if renamed, ok := retiredPhases[*phase]; ok {
-		*phase = renamed
 	}
 
 	if *phase != "" && !slices.Contains(reconcilecontroller.Phases, *phase) {

@@ -606,18 +606,6 @@ func TestAnUnknownPhaseIsRefused(t *testing.T) {
 	require.Contains(t, err.Error(), "self-reconcile, evaluate, stages")
 }
 
-func TestARetiredPhaseNameStillReachesItsPhase(t *testing.T) {
-	var out bytes.Buffer
-
-	r := clidrivermock.NewMockReconciler(t)
-	r.EXPECT().Apply(mock.Anything, mock.Anything, mock.Anything, reconcilecontroller.Options{Phase: "self-reconcile"}).
-		Return(reconcilecontroller.Report{}, nil).Once()
-
-	err := clidriver.New(&out, r).Run(context.Background(),
-		[]string{"apply", "--config", write(t, minimal), "--phase", "reconcile"})
-	require.NoError(t, err)
-}
-
 func TestOneStageRunsWithoutAPhase(t *testing.T) {
 	var out bytes.Buffer
 
