@@ -24,7 +24,10 @@ mkdir -p "$(dirname "$OUT")"
 
 PKGS=$(go list ./internal/... ./pkg/... | grep -v '/internal/mocks/' | paste -sd, -)
 
-go test -tags "integration e2e" -coverpkg="$PKGS" -coverprofile="$OUT.raw" ./... >/dev/null
+go test -tags "integration e2e" -timeout 15m -coverpkg="$PKGS" -coverprofile="$OUT.raw" ./... > "$OUT.log" 2>&1 || {
+    cat "$OUT.log" >&2
+    exit 1
+}
 
 grep -v '/internal/mocks/' "$OUT.raw" > "$OUT"
 
