@@ -89,6 +89,7 @@ func TestWrongWordsAreRefusedWithTheRightFormAndTheExitCodeOne(t *testing.T) {
 		"a revision without the phase stages": {[]string{"apply", "--revision", "abc"}, "--revision needs --phase stages"},
 		"verify without the list of digests":  {[]string{"verify", "a.tar"}, "usage: forge-ci verify --digests FILE PATH [PATH...]"},
 		"verify-key without a public key":     {[]string{"verify-key", "--secret", "KEY", "--signature", "a.sig"}, "usage: forge-ci verify-key --secret NAME --signature FILE <--registry|--public-keys FILE>"},
+		"verify-key with two public keys":     {[]string{"verify-key", "--secret", "KEY", "--signature", "a.sig", "--registry", "--public-keys", "a.pem"}, "usage: forge-ci verify-key --secret NAME --signature FILE <--registry|--public-keys FILE>"},
 		"abandon together with publish":       {[]string{"release", "--abandon", "v1.0.0", "--tag", "v1.0.0"}, "--abandon gives a release up, and --repo, --tag and --sha publish one"},
 		"publish with a pipeline file":        {[]string{"release", "--tag", "v1.0.0", "--config", "forge-ci.yaml"}, "--config and --root need --abandon"},
 	} {
@@ -154,6 +155,7 @@ func TestStatusOfAFailedStageShowsItsOutputAndIsNoError(t *testing.T) {
 	applied := endingOf(t, root, "apply")
 	assert.Equal(t, 1, applied.code, "%+v", applied)
 	assert.Contains(t, applied.stdout, "default failed")
+	assert.NotContains(t, applied.stdout, "    | ", "stderr holds the output of the run already")
 	assert.Contains(t, applied.stderr, "forge-ci: the pipeline did not advance: ")
 
 	status := endingOf(t, root, "status")
