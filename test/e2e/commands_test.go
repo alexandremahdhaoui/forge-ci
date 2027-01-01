@@ -50,7 +50,7 @@ func endingOf(t *testing.T, directory string, words ...string) ending {
 	)
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	if err := command.Run(); err != nil {
+	if err := startBetweenTurnsOfThePlayedServers(command.Run); err != nil {
 		var ended *exec.ExitError
 		require.ErrorAs(t, err, &ended)
 	}

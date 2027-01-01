@@ -81,9 +81,15 @@ func run(t *testing.T, dir, name string, args ...string) (string, error) {
 		"FORGE_CI_IN_APPLY=",
 	)
 
-	out, err := cmd.CombinedOutput()
+	var output []byte
 
-	return string(out), err
+	err := startBetweenTurnsOfThePlayedServers(func() (failed error) {
+		output, failed = cmd.CombinedOutput()
+
+		return failed
+	})
+
+	return string(output), err
 }
 
 func mustRun(t *testing.T, dir, name string, args ...string) string {

@@ -27,7 +27,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,7 +36,6 @@ import (
 )
 
 type ghFake struct {
-	mu      sync.Mutex
 	keyB64  string
 	secrets []string
 	enabled []string
@@ -51,16 +49,11 @@ func newGHFake(t *testing.T) (*ghFake, *httptest.Server) {
 	require.NoError(t, err)
 
 	f := &ghFake{keyB64: base64.StdEncoding.EncodeToString(pub[:])}
-	srv := httptest.NewServer(http.HandlerFunc(f.handle))
-	t.Cleanup(srv.Close)
 
-	return f, srv
+	return f, playedServer(t, http.HandlerFunc(f.handle))
 }
 
 func (f *ghFake) handle(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/actions/secrets/public-key"):
 		_, _ = fmt.Fprintf(w, `{"key_id":"k1","key":"%s"}`, f.keyB64)

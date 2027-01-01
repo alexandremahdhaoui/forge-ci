@@ -37,7 +37,8 @@ import (
 )
 
 type releaseFake struct {
-	server *httptest.Server
+	server  *httptest.Server
+	handler http.Handler
 
 	releases  map[string]string
 	published map[string]bool
@@ -213,8 +214,8 @@ func newReleaseFake(t *testing.T) *releaseFake {
 		_ = json.NewEncoder(w).Encode(map[string]string{"name": name})
 	})
 
-	f.server = httptest.NewServer(f.breaks(mux))
-	t.Cleanup(f.server.Close)
+	f.handler = f.breaks(mux)
+	f.server = playedServer(t, f.handler)
 
 	return f
 }

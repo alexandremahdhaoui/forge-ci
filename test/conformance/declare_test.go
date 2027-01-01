@@ -47,12 +47,13 @@ func TestTheStateEngineAcceptsEveryFactThatForgeCiTellsAboutAStage(t *testing.T)
 		Image: "ghcr.io/o/toolchain", PublicKeys: "./factory/image-keys.pem",
 	}
 	stage := citypes.DeclaredStage{Name: "release", DisplayName: "Release", Publishes: true, Substages: []citypes.DeclaredSubstage{substage}}
+	repo := citypes.DeclaredRepo{Name: "demo-repo"}
 	asked := citypes.DeclareInput{
 		Spec: map[string]any{"path": t.TempDir()}, Root: t.TempDir(),
-		Stages: []citypes.DeclaredStage{stage}, Repos: []citypes.DeclaredRepo{{Name: "demo-repo"}},
+		Stages: []citypes.DeclaredStage{stage}, Repos: []citypes.DeclaredRepo{repo},
 	}
 
-	for _, value := range []any{substage, stage, asked} {
+	for _, value := range []any{substage, stage, repo, asked} {
 		requireEveryField(t, value)
 	}
 

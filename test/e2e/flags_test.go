@@ -19,7 +19,6 @@ package e2e_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,10 +48,9 @@ func TestReleaseTagsTheGivenCommitOfTheGivenDirectoryAndPublishesOnTheGivenServe
 	files.HandleFunc("GET /repos/o/demo-repo/git/blobs/1", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string][]byte{"content": []byte(pipelineYAML(root, statePath))})
 	})
-	files.Handle("/", github.server.Config.Handler)
+	files.Handle("/", github.handler)
 
-	server := httptest.NewServer(files)
-	t.Cleanup(server.Close)
+	server := playedServer(t, files)
 
 	released := endingOf(t, root, "release", "--repo", "o/demo-repo", "--tag", "v1.0.0", "--sha", first,
 		"--dir", "demo-repo", "--api-base-url", server.URL)
