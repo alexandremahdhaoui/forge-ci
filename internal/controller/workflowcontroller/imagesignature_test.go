@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/pipelinecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/workflowcontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/driver/clidriver"
@@ -359,11 +360,13 @@ func (j buildJob) comparesTheKeys(registry, image registrytest.Key) error {
 	j.writes(keysForImages, image.PublicPEM)
 
 	_, step := renderedJobs(j.t, specWithAnImage())["build"].step(j.t, "Compare each private key with its public key")
-	verifier := signaturecontroller.New(fsadapter.New(), func() (engineregistry.Keys, error) { return registry.PublicKeys, nil })
+	pipeline := pipelinecontroller.New(pipelinecontroller.Parts{
+		Signatures: signaturecontroller.New(fsadapter.New(), func() (engineregistry.Keys, error) { return registry.PublicKeys, nil }),
+	})
 
 	for _, command := range strings.Split(strings.TrimSpace(step.Run), "\n") {
 		args := strings.Fields(strings.TrimPrefix(command, "forge-ci "))
-		if err := clidriver.New(io.Discard, nil).WithVerifier(verifier).Run(j.t.Context(), args); err != nil {
+		if err := clidriver.New(io.Discard, pipeline).Run(j.t.Context(), args); err != nil {
 			return err
 		}
 	}

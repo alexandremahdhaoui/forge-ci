@@ -45,7 +45,7 @@ runner-label     ubuntu-latest                  cmd/ci-compute-github/ cmd/ci-ma
 action-pin       actions/[a-z-]*@v[0-9]         cmd/ci-compute-github/ internal/controller/workflowcontroller/workflowcontroller.go
 github-api-host  api\.github\.com               cmd/ci-compute-github/ cmd/ci-manager-github/ cmd/ci-artifact-release/ cmd/ci-artifact-container/ cmd/ci-trigger-watch/ internal/adapter/githubadapter/ internal/controller/triggercontroller/notify.go internal/controller/workflowcontroller/workflowcontroller.go
 upload-host      uploads\.github\.com           cmd/ci-artifact-release/ internal/adapter/githubadapter/
-token-name       GITHUB_TOKEN                   cmd/ci-compute-github/ cmd/ci-manager-github/ cmd/ci-artifact-release/ cmd/ci-artifact-container/ cmd/ci-trigger-watch/ internal/adapter/githubadapter/ internal/adapter/containeradapter/ internal/controller/managercontroller/githubrealizer.go internal/controller/workflowcontroller/ internal/controller/triggercontroller/notify.go internal/driver/clidriver/github.go
+token-name       GITHUB_TOKEN                   cmd/ci-compute-github/ cmd/ci-manager-github/ cmd/ci-artifact-release/ cmd/ci-artifact-container/ cmd/ci-trigger-watch/ internal/adapter/githubadapter/ internal/adapter/containeradapter/ internal/controller/managercontroller/githubrealizer.go internal/controller/workflowcontroller/ internal/controller/triggercontroller/notify.go internal/driver/clidriver/clidriver.go
 state-path       \.forge-ci/                    pkg/citypes/citypes.go
 semver-regexp    \^v\(0\|\[1-9\]\\d\*\)\\\.\(0\|   pkg/citypes/citypes.go
 dirty-suffix     "-dirty"                       pkg/citypes/citypes.go

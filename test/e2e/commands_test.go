@@ -79,6 +79,8 @@ func TestWrongWordsAreRefusedWithTheRightFormAndTheExitCodeOne(t *testing.T) {
 		"no command":                          {nil, usage},
 		"an unknown command":                  {[]string{"build"}, `unknown subcommand "build"`},
 		"an unknown flag":                     {[]string{"validate", "--colour"}, "flag provided but not defined: -colour"},
+		"a flag of another command":           {[]string{"status", "--force"}, "flag provided but not defined: -force"},
+		"a word without a use":                {[]string{"validate", "forge-ci.yaml"}, `validate does not know the word "forge-ci.yaml"`},
 		"an unknown phase":                    {[]string{"apply", "--phase", "deploy"}, `--phase "deploy" is not one of self-reconcile, evaluate, stages`},
 		"an old name of the phase evaluate":   {[]string{"apply", "--phase", "intent"}, `--phase "intent" is not one of self-reconcile, evaluate, stages`},
 		"an old name of the phase reconcile":  {[]string{"apply", "--phase", "reconcile"}, `--phase "reconcile" is not one of self-reconcile, evaluate, stages`},

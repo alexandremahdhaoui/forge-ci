@@ -274,8 +274,9 @@ pkg/config                 the pipeline schema and its validation
 pkg/citypes                the types every engine agrees on
 pkg/cienginekit            CLI and MCP from one tool definition
 internal/adapter           git, exec, filesystem, MCP, the forge artifact store
-internal/controller        the reconcile loop and one controller per port
-internal/driver/clidriver  argument parsing and reporting
+internal/controller        the reconcile loop, one controller per port, and
+                           pipelinecontroller with one method for each command
+internal/driver/clidriver  reads the words of a command and prints the answer
 internal/mocks             generated, never edited
 ```
 

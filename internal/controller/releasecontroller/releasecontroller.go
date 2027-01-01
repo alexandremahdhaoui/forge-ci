@@ -46,11 +46,17 @@ type Report struct {
 	Reason    string
 }
 
+type Publisher interface {
+	Publish(ctx context.Context, dir, repo, tag, sha string) (Report, error)
+}
+
 type Controller struct {
 	git    gitadapter.Git
 	api    githubadapter.API
 	drafts *draftcontroller.Controller
 }
+
+var _ Publisher = (*Controller)(nil)
 
 func New(git gitadapter.Git, api githubadapter.API, drafts *draftcontroller.Controller) *Controller {
 	return &Controller{git: git, api: api, drafts: drafts}

@@ -20,136 +20,24 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/pipelinecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
-	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
-	"github.com/alexandremahdhaoui/forge-ci/pkg/citypes"
 	"github.com/alexandremahdhaoui/forge-ci/pkg/config"
 )
 
-const DefaultPath = config.FileName
+const DefaultTokenEnv = "GITHUB_TOKEN"
 
-const EnvInApply = "FORGE_CI_IN_APPLY"
-
-var (
-	ErrUsage = errors.New(
-		"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release|verify|verify-key> [flags]")
-	ErrBlocked  = errors.New("the pipeline did not advance")
-	ErrRecurse  = errors.New("apply cannot run inside apply")
-	ErrNoGit    = errors.New("this build was wired without a GitHub client")
-	ErrNoVerify = errors.New("this build cannot verify a signature")
-)
-
-type Reconciler interface {
-	Bootstrap(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)
-	Apply(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)
-	Status(context.Context, config.Pipeline, string) (reconcilecontroller.Report, error)
-	Poll(context.Context, config.Pipeline, string) (citypes.TriggerOutput, error)
-	Abandon(ctx context.Context, p config.Pipeline, root, tag string) (string, error)
-}
-
-type Publisher interface {
-	Publish(ctx context.Context, dir, repo, tag, sha string) (releasecontroller.Report, error)
-}
-
-type GitHubFor func(tokenEnv, apiBaseURL string) Publisher
-
-type Verifier interface {
-	Verify(digests string, paths []string) error
-	VerifyRegistryKey(secret, signature string) error
-	VerifyImageKey(secret, signature, publicKeys string) error
-}
+var ErrUsage = errors.New(
+	"usage: forge-ci <bootstrap|apply|status|poll|graph|validate|release|verify|verify-key> [flags]")
 
 type Driver struct {
-	out        io.Writer
-	reconciler Reconciler
-	github     GitHubFor
-	verifier   Verifier
-	applying   bool
+	out      io.Writer
+	pipeline pipelinecontroller.Pipeline
 }
 
-func New(out io.Writer, reconciler Reconciler) *Driver {
-	return &Driver{out: out, reconciler: reconciler}
-}
-
-func (d *Driver) WithGitHub(github GitHubFor) *Driver {
-	d.github = github
-
-	return d
-}
-
-func (d *Driver) WithVerifier(verifier Verifier) *Driver {
-	d.verifier = verifier
-
-	return d
-}
-
-func (d *Driver) verify(args []string) error {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.SetOutput(d.out)
-
-	digests := fs.String("digests", "", "signed SHA256SUMS file, the signature is in the same directory with the suffix .sig")
-
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parsing flags: %w", err)
-	}
-
-	if *digests == "" || fs.NArg() == 0 {
-		return errors.New("usage: forge-ci verify --digests FILE PATH [PATH...]")
-	}
-
-	if d.verifier == nil {
-		return ErrNoVerify
-	}
-
-	if err := d.verifier.Verify(*digests, fs.Args()); err != nil {
-		return err
-	}
-
-	return d.write("verified " + strings.Join(fs.Args(), ", ") + "\n")
-}
-
-func (d *Driver) verifyKey(args []string) error {
-	fs := flag.NewFlagSet("verify-key", flag.ContinueOnError)
-	fs.SetOutput(d.out)
-
-	secret := fs.String("secret", "", "name of the secret with the private key, for the messages")
-	signature := fs.String("signature", "", "file with the signature of the test text that the private key made")
-	registry := fs.Bool("registry", false, "compare with the public key for the registry of engines, which forge-ci contains")
-	publicKeys := fs.String("public-keys", "", "compare with the Ed25519 public keys for images in this file")
-
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parsing flags: %w", err)
-	}
-
-	if *secret == "" || *signature == "" || *registry == (*publicKeys != "") || fs.NArg() > 0 {
-		return errors.New("usage: forge-ci verify-key --secret NAME --signature FILE <--registry|--public-keys FILE>")
-	}
-
-	if d.verifier == nil {
-		return ErrNoVerify
-	}
-
-	verify := func() error { return d.verifier.VerifyImageKey(*secret, *signature, *publicKeys) }
-	if *registry {
-		verify = func() error { return d.verifier.VerifyRegistryKey(*secret, *signature) }
-	}
-
-	if err := verify(); err != nil {
-		return err
-	}
-
-	return d.write("the private key in the secret " + *secret + " belongs to its public key\n")
-}
-
-func (d *Driver) AlreadyApplying(applying bool) *Driver {
-	d.applying = applying
-
-	return d
+func New(out io.Writer, pipeline pipelinecontroller.Pipeline) *Driver {
+	return &Driver{out: out, pipeline: pipeline}
 }
 
 func (d *Driver) Run(ctx context.Context, args []string) error {
@@ -157,329 +45,139 @@ func (d *Driver) Run(ctx context.Context, args []string) error {
 		return ErrUsage
 	}
 
-	verb := args[0]
+	name := args[0]
 
-	if verb == "release" {
-		return d.release(ctx, args[1:])
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(d.out)
+
+	call := d.command(ctx, name, flags)
+	if call == nil {
+		return fmt.Errorf("unknown subcommand %q: %w", name, ErrUsage)
 	}
 
-	if verb == "verify" {
-		return d.verify(args[1:])
+	if err := flags.Parse(args[1:]); err != nil {
+		return fmt.Errorf("parsing flags: %w", err)
 	}
 
-	if verb == "verify-key" {
-		return d.verifyKey(args[1:])
+	if name != "verify" && flags.NArg() > 0 {
+		return fmt.Errorf("%s does not know the word %q: %w", name, flags.Arg(0), ErrUsage)
 	}
 
-	p, root, opts, err := d.load(verb, args[1:])
-	if err != nil {
-		return err
+	text, err := call()
+	if _, failed := io.WriteString(d.out, text); failed != nil {
+		return fmt.Errorf("writing report: %w", failed)
 	}
 
-	switch verb {
-	case "validate":
-		return d.write(describe(p))
-	case "bootstrap":
-		return d.reportOf(func() (reconcilecontroller.Report, error) {
-			return d.reconciler.Bootstrap(ctx, p, root, opts)
-		}, false)
-	case "apply":
-		if d.applying {
-			return fmt.Errorf(
-				"%w: a stage ran forge-ci apply. every apply already reconciles the pipeline's own "+
-					"resources before its first stage, so a stage that applies is the loop calling itself", ErrRecurse)
-		}
-
-		return d.reportOf(func() (reconcilecontroller.Report, error) {
-			return d.reconciler.Apply(ctx, p, root, opts)
-		}, true)
-	case "status":
-		return d.reportOf(func() (reconcilecontroller.Report, error) {
-			return d.reconciler.Status(ctx, p, root)
-		}, false)
-	case "graph":
-		report, err := d.reconciler.Status(ctx, p, root)
-		if err != nil {
-			return err
-		}
-
-		return d.write(mermaid(p, report))
-	case "poll":
-		out, err := d.reconciler.Poll(ctx, p, root)
-		if err != nil {
-			return err
-		}
-
-		if !out.Changed {
-			return d.write("nothing moved\n")
-		}
-
-		return d.write("changed: " + out.Reason + "\n")
-	default:
-		return fmt.Errorf("unknown subcommand %q: %w", verb, ErrUsage)
-	}
+	return err
 }
 
-func (d *Driver) load(verb string, args []string) (config.Pipeline, string, reconcilecontroller.Options, error) {
-	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
-	fs.SetOutput(d.out)
+func (d *Driver) command(ctx context.Context, name string, flags *flag.FlagSet) func() (string, error) {
+	switch name {
+	case "validate":
+		file := configFlag(flags)
 
-	path := fs.String("config", DefaultPath, "path to the forge-ci file")
-	root := fs.String("root", "", "directory holding the repos, defaults to the pipeline file's parent")
-	dryRun := fs.Bool("dry-run", false,
-		"say what would change and write nothing, anywhere")
-	force := fs.Bool("force", false,
+		return func() (string, error) { return d.pipeline.Validate(ctx, *file) }
+	case "bootstrap":
+		input, options := inputFlags(flags), writeFlags(flags)
+
+		return func() (string, error) { return d.pipeline.Bootstrap(ctx, input(), *options) }
+	case "apply":
+		input, options := inputFlags(flags), phaseFlags(flags, writeFlags(flags))
+
+		return func() (string, error) { return d.pipeline.Apply(ctx, input(), *options) }
+	case "status":
+		input := inputFlags(flags)
+
+		return func() (string, error) { return d.pipeline.Status(ctx, input()) }
+	case "graph":
+		input := inputFlags(flags)
+
+		return func() (string, error) { return d.pipeline.Graph(ctx, input()) }
+	case "poll":
+		input := inputFlags(flags)
+
+		return func() (string, error) { return d.pipeline.Poll(ctx, input()) }
+	case "release":
+		release := releaseFlags(flags)
+
+		return func() (string, error) { return d.pipeline.Release(ctx, *release) }
+	case "verify":
+		digests := flags.String("digests", "",
+			"signed SHA256SUMS file, the signature is in the same directory with the suffix .sig")
+
+		return func() (string, error) { return d.pipeline.Verify(ctx, *digests, flags.Args()) }
+	case "verify-key":
+		key := keyFlags(flags)
+
+		return func() (string, error) { return d.pipeline.VerifyKey(ctx, *key) }
+	}
+
+	return nil
+}
+
+func configFlag(flags *flag.FlagSet) *string {
+	return flags.String("config", config.FileName, "path to the forge-ci file")
+}
+
+func inputFlags(flags *flag.FlagSet) func() pipelinecontroller.Input {
+	file := configFlag(flags)
+	root := flags.String("root", "", "directory holding the repos, defaults to the pipeline file's parent")
+
+	return func() pipelinecontroller.Input { return pipelinecontroller.Input{Config: *file, Root: *root} }
+}
+
+func writeFlags(flags *flag.FlagSet) *reconcilecontroller.Options {
+	options := &reconcilecontroller.Options{}
+
+	flags.BoolVar(&options.DryRun, "dry-run", false, "say what would change and write nothing, anywhere")
+	flags.BoolVar(&options.Force, "force", false,
 		"rewrite a resource that exists and cannot be compared, which today means one thing: a secret")
-	phase := fs.String("phase", "",
+
+	return options
+}
+
+func phaseFlags(flags *flag.FlagSet, options *reconcilecontroller.Options) *reconcilecontroller.Options {
+	flags.StringVar(&options.Phase, "phase", "",
 		"run one part of the apply: self-reconcile, evaluate or stages. Empty runs the whole loop")
-	stage := fs.String("stage", "",
+	flags.StringVar(&options.Stage, "stage", "",
 		"run this one stage, after the stage before it has a green record. "+
 			"Without --phase it also reconciles, and it accepts uncommitted work when the stage publishes nothing")
-	substage := fs.String("substage", "",
+	flags.StringVar(&options.Substage, "substage", "",
 		"with --stage: run this one substage and its gates, and decide nothing for the stage")
-	revision := fs.String("revision", "",
+	flags.StringVar(&options.Revision, "revision", "",
 		"the revision this run is bound to, as the evaluate phase reported it")
 
-	if err := fs.Parse(args); err != nil {
-		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf("parsing flags: %w", err)
-	}
-
-	if *phase != "" && !slices.Contains(reconcilecontroller.Phases, *phase) {
-		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
-			"%w: --phase %q is not one of %s", ErrUsage, *phase, strings.Join(reconcilecontroller.Phases, ", "))
-	}
-
-	if *stage != "" && *phase != "" && *phase != reconcilecontroller.PhaseStages {
-		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
-			"%w: --stage works alone or with --phase %s", ErrUsage, reconcilecontroller.PhaseStages)
-	}
-
-	if *substage != "" && *stage == "" {
-		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
-			"%w: --substage needs --stage", ErrUsage)
-	}
-
-	if *revision != "" && *phase != reconcilecontroller.PhaseStages {
-		return config.Pipeline{}, "", reconcilecontroller.Options{}, fmt.Errorf(
-			"%w: --revision needs --phase %s; every other phase resolves its own",
-			ErrUsage, reconcilecontroller.PhaseStages)
-	}
-
-	opts := reconcilecontroller.Options{
-		DryRun: *dryRun, Force: *force, Phase: *phase,
-		Stage: *stage, Substage: *substage,
-		Revision: *revision,
-	}
-
-	p, abs, err := loadAt(*path, *root)
-
-	return p, abs, opts, err
+	return options
 }
 
-func loadAt(path, root string) (config.Pipeline, string, error) {
-	p, err := Load(path)
-	if err != nil {
-		return config.Pipeline{}, "", err
-	}
+func releaseFlags(flags *flag.FlagSet) *pipelinecontroller.Release {
+	release := &pipelinecontroller.Release{}
 
-	if root == "" {
-		root = filepath.Dir(path)
-	}
+	flags.StringVar(&release.Repository, "repo", "", "owner/name of the repo to publish the release in")
+	flags.StringVar(&release.Tag, "tag", "", "the tag to publish")
+	flags.StringVar(&release.Commit, "sha", "", "the commit the tag points at")
+	flags.StringVar(&release.Directory, "dir", ".", "checkout the tag is written in")
+	flags.StringVar(&release.Abandon, "abandon", "",
+		"give up the release with this tag. It started and can never finish, and nobody uses its number again")
+	flags.StringVar(&release.Config, "config", "",
+		"with --abandon: path to the forge-ci file, defaults to "+config.FileName)
+	flags.StringVar(&release.Root, "root", "",
+		"with --abandon: directory holding the repos, defaults to the pipeline file's parent")
+	flags.StringVar(&release.TokenEnv, "token-env", DefaultTokenEnv, "environment variable holding the GitHub token")
+	flags.StringVar(&release.APIBaseURL, "api-base-url", "",
+		"GitHub API base; empty means the public API, a fake in tests, a mirror in an airgap")
 
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return config.Pipeline{}, "", fmt.Errorf("resolving %s: %w", root, err)
-	}
-
-	return p, abs, nil
+	return release
 }
 
-func (d *Driver) reportOf(
-	run func() (reconcilecontroller.Report, error),
-	applied bool,
-) error {
-	report, err := run()
-	if err != nil {
-		return err
-	}
+func keyFlags(flags *flag.FlagSet) *pipelinecontroller.PrivateKey {
+	key := &pipelinecontroller.PrivateKey{}
 
-	if err := d.write(render(report, applied)); err != nil {
-		return err
-	}
+	flags.StringVar(&key.Secret, "secret", "", "name of the secret with the private key, for the messages")
+	flags.StringVar(&key.Signature, "signature", "", "file with the signature of the test text that the private key made")
+	flags.BoolVar(&key.IsRegistry, "registry", false,
+		"compare with the public key for the registry of engines, which forge-ci contains")
+	flags.StringVar(&key.PublicKeys, "public-keys", "", "compare with the Ed25519 public keys for images in this file")
 
-	if applied && !report.Advanced() {
-		return fmt.Errorf("%w: %s", ErrBlocked, blockedReason(report))
-	}
-
-	return nil
-}
-
-func (d *Driver) write(s string) error {
-	if _, err := io.WriteString(d.out, s); err != nil {
-		return fmt.Errorf("writing report: %w", err)
-	}
-
-	return nil
-}
-
-func describe(p config.Pipeline) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "%s: %d repos, %d engines, %d stages\n",
-		p.Name, len(p.Repos), len(p.Engines), len(p.Stages))
-
-	for i, s := range p.Stages {
-		fmt.Fprintf(&b, "  %d. %s (%d substages)\n", i+1, s.Name, len(s.Substages))
-	}
-
-	return b.String()
-}
-
-func render(report reconcilecontroller.Report, outputIsInTheLog bool) string {
-	var b strings.Builder
-
-	if report.Planned {
-		b.WriteString("this is a plan, nothing was written\n")
-
-		if len(report.Actions) == 0 {
-			b.WriteString("  everything already matches what is declared\n")
-		}
-
-		writeActions(&b, report.Actions)
-
-		return b.String()
-	}
-
-	if report.Superseded {
-		b.WriteString("reconcile changed this pipeline's own resources and settled them\n")
-		b.WriteString("this run is superseded by the run those changes trigger\n")
-		writeActions(&b, report.Actions)
-		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseSelfReconcile, reconcilecontroller.ReconciliationSuperseded)
-
-		return b.String()
-	}
-
-	if report.Reconciliation != "" {
-		writeActions(&b, report.Actions)
-		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseSelfReconcile, report.Reconciliation)
-
-		return b.String()
-	}
-
-	fmt.Fprintf(&b, "revision %s\n", report.Revision.ID)
-
-	if report.Skipped {
-		fmt.Fprintf(&b, "skipped: %s\n", report.Reason)
-		writeActions(&b, report.Actions)
-		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseEvaluate, report.Evaluation)
-
-		return b.String()
-	}
-
-	if report.Evaluation != "" {
-		writeActions(&b, report.Actions)
-		fmt.Fprintf(&b, "%s: %s\n", reconcilecontroller.PhaseEvaluate, report.Evaluation)
-
-		return b.String()
-	}
-
-	if report.NothingNew {
-		fmt.Fprintf(&b, "nothing new: revision %s already ran green; every run below was reused from the recorded state\n",
-			report.Revision.ID)
-	}
-
-	for name, sha := range report.Revision.Repos {
-		fmt.Fprintf(&b, "  %s %s\n", name, short(sha))
-	}
-
-	for _, action := range report.Actions {
-		fmt.Fprintf(&b, "  %s\n", action)
-	}
-
-	for _, stage := range report.Stages {
-		fmt.Fprintf(&b, "stage %s: %s\n", stage.Name, stage.Reason)
-
-		for _, run := range stage.Runs {
-			fmt.Fprintf(&b, "  %s %s", run.Substage, run.Status)
-
-			if run.Message != "" {
-				fmt.Fprintf(&b, " (%s)", run.Message)
-			}
-
-			fmt.Fprintln(&b)
-
-			if !outputIsInTheLog && run.Status == citypes.StatusFailed && run.Output != "" {
-				for _, line := range strings.Split(strings.TrimRight(run.Output, "\n"), "\n") {
-					fmt.Fprintf(&b, "    | %s\n", line)
-				}
-			}
-
-			for _, gate := range run.Gates {
-				fmt.Fprintf(&b, "    gate %s %s %s\n", gate.Alias, gate.Status, gate.Message)
-			}
-
-			if run.Forge != nil {
-				for _, tr := range run.Forge.TestReports {
-					fmt.Fprintf(&b, "    forge %s %s %d tests %.1f%% coverage\n",
-						tr.Stage, tr.Status, tr.TestStats.Total, tr.Coverage.Percentage)
-				}
-			}
-		}
-	}
-
-	for _, released := range report.Released {
-		fmt.Fprintf(&b, "released %s", released.URL)
-
-		if len(released.Tagged) > 0 {
-			fmt.Fprintf(&b, " (tagged %s)", strings.Join(released.Tagged, ", "))
-		}
-
-		fmt.Fprintln(&b)
-	}
-
-	if report.Waiting != "" {
-		fmt.Fprintln(&b, report.Waiting)
-	}
-
-	return b.String()
-}
-
-func writeActions(b *strings.Builder, actions []string) {
-	for _, action := range actions {
-		for _, line := range strings.Split(strings.TrimRight(action, "\n"), "\n") {
-			fmt.Fprintf(b, "  %s\n", line)
-		}
-	}
-}
-
-func blockedReason(report reconcilecontroller.Report) string {
-	for _, stage := range report.Stages {
-		if !stage.Advance {
-			return stage.Reason
-		}
-	}
-
-	return "no stage advanced"
-}
-
-func short(sha string) string {
-	if len(sha) > 12 {
-		return sha[:12]
-	}
-
-	return sha
-}
-
-func Load(path string) (config.Pipeline, error) {
-	raw, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return config.Pipeline{}, fmt.Errorf("reading %s: %w", path, err)
-	}
-
-	p, err := config.Parse(raw)
-	if err != nil {
-		return config.Pipeline{}, fmt.Errorf("validating %s: %w", path, err)
-	}
-
-	return p, nil
+	return key
 }

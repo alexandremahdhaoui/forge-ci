@@ -21,12 +21,14 @@ import (
 	"os"
 	"time"
 
+	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/applymarkadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/engineadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/execadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/fsadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/gitadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/adapter/githubadapter"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/draftcontroller"
+	"github.com/alexandremahdhaoui/forge-ci/internal/controller/pipelinecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/releasecontroller"
 	"github.com/alexandremahdhaoui/forge-ci/internal/controller/signaturecontroller"
@@ -40,38 +42,39 @@ import (
 var Version = "dev"
 
 func main() {
-	caller := engineadapter.NewMCPCaller(engineversion.GetEffectiveVersion(Version), os.Stderr)
-	git := gitadapter.New(execadapter.New())
-	reconciler, built := reconcilecontroller.New(caller, git, time.Now)
-
 	enginecli.Bootstrap(enginecli.Config{
 		Name:    "forge-ci",
 		Version: Version,
-		RunCLI: func() error {
-			if built != nil {
-				return built
-			}
-
-			applying := os.Getenv(clidriver.EnvInApply) != ""
-
-			if err := os.Setenv(clidriver.EnvInApply, "1"); err != nil {
-				return fmt.Errorf("marking the apply in progress: %w", err)
-			}
-
-			return clidriver.New(os.Stdout, reconciler).
-				WithGitHub(githubFor(git)).
-				WithVerifier(signaturecontroller.New(fsadapter.New(), engineregistry.PublicKeys)).
-				AlreadyApplying(applying).
-				Run(context.Background(), os.Args[1:])
-		},
+		RunCLI:  run,
 		FailureHandler: func(err error) {
 			fmt.Fprintf(os.Stderr, "forge-ci: %v\n", err)
 		},
 	})
 }
 
-func githubFor(git gitadapter.Git) clidriver.GitHubFor {
-	return func(tokenEnv, apiBaseURL string) clidriver.Publisher {
+func run() error {
+	caller := engineadapter.NewMCPCaller(engineversion.GetEffectiveVersion(Version), os.Stderr)
+	git := gitadapter.New(execadapter.New())
+	files := fsadapter.New()
+
+	reconciler, err := reconcilecontroller.New(caller, git, time.Now)
+	if err != nil {
+		return err
+	}
+
+	pipeline := pipelinecontroller.New(pipelinecontroller.Parts{
+		Files:      files,
+		Mark:       applymarkadapter.New(),
+		Reconcile:  reconciler,
+		Publisher:  publisherWith(git),
+		Signatures: signaturecontroller.New(files, engineregistry.PublicKeys),
+	})
+
+	return clidriver.New(os.Stdout, pipeline).Run(context.Background(), os.Args[1:])
+}
+
+func publisherWith(git gitadapter.Git) func(tokenEnv, apiBaseURL string) releasecontroller.Publisher {
+	return func(tokenEnv, apiBaseURL string) releasecontroller.Publisher {
 		api := githubadapter.New(nil, apiBaseURL, citypes.SecretFromEnv(tokenEnv))
 
 		return releasecontroller.New(git, api, draftcontroller.New(api, time.Sleep, log.Printf))

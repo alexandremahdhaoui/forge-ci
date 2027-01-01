@@ -2,7 +2,7 @@
 // github.com/vektra/mockery
 // template: testify
 
-package clidrivermock
+package reconcilecontrollermock
 
 import (
 	"context"
@@ -128,8 +128,8 @@ func (_c *MockReconciler_Abandon_Call) RunAndReturn(run func(ctx context.Context
 }
 
 // Apply provides a mock function for the type MockReconciler
-func (_mock *MockReconciler) Apply(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options) (reconcilecontroller.Report, error) {
-	ret := _mock.Called(context1, pipeline, s, options)
+func (_mock *MockReconciler) Apply(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
+	ret := _mock.Called(ctx, p, root, opts)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Apply")
@@ -138,15 +138,15 @@ func (_mock *MockReconciler) Apply(context1 context.Context, pipeline config.Pip
 	var r0 reconcilecontroller.Report
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)); ok {
-		return returnFunc(context1, pipeline, s, options)
+		return returnFunc(ctx, p, root, opts)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) reconcilecontroller.Report); ok {
-		r0 = returnFunc(context1, pipeline, s, options)
+		r0 = returnFunc(ctx, p, root, opts)
 	} else {
 		r0 = ret.Get(0).(reconcilecontroller.Report)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) error); ok {
-		r1 = returnFunc(context1, pipeline, s, options)
+		r1 = returnFunc(ctx, p, root, opts)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -159,15 +159,15 @@ type MockReconciler_Apply_Call struct {
 }
 
 // Apply is a helper method to define mock.On call
-//   - context1 context.Context
-//   - pipeline config.Pipeline
-//   - s string
-//   - options reconcilecontroller.Options
-func (_e *MockReconciler_Expecter) Apply(context1 any, pipeline any, s any, options any) *MockReconciler_Apply_Call {
-	return &MockReconciler_Apply_Call{Call: _e.mock.On("Apply", context1, pipeline, s, options)}
+//   - ctx context.Context
+//   - p config.Pipeline
+//   - root string
+//   - opts reconcilecontroller.Options
+func (_e *MockReconciler_Expecter) Apply(ctx any, p any, root any, opts any) *MockReconciler_Apply_Call {
+	return &MockReconciler_Apply_Call{Call: _e.mock.On("Apply", ctx, p, root, opts)}
 }
 
-func (_c *MockReconciler_Apply_Call) Run(run func(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options)) *MockReconciler_Apply_Call {
+func (_c *MockReconciler_Apply_Call) Run(run func(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options)) *MockReconciler_Apply_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -200,14 +200,14 @@ func (_c *MockReconciler_Apply_Call) Return(report reconcilecontroller.Report, e
 	return _c
 }
 
-func (_c *MockReconciler_Apply_Call) RunAndReturn(run func(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options) (reconcilecontroller.Report, error)) *MockReconciler_Apply_Call {
+func (_c *MockReconciler_Apply_Call) RunAndReturn(run func(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options) (reconcilecontroller.Report, error)) *MockReconciler_Apply_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Bootstrap provides a mock function for the type MockReconciler
-func (_mock *MockReconciler) Bootstrap(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options) (reconcilecontroller.Report, error) {
-	ret := _mock.Called(context1, pipeline, s, options)
+func (_mock *MockReconciler) Bootstrap(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options) (reconcilecontroller.Report, error) {
+	ret := _mock.Called(ctx, p, root, opts)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Bootstrap")
@@ -216,15 +216,15 @@ func (_mock *MockReconciler) Bootstrap(context1 context.Context, pipeline config
 	var r0 reconcilecontroller.Report
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) (reconcilecontroller.Report, error)); ok {
-		return returnFunc(context1, pipeline, s, options)
+		return returnFunc(ctx, p, root, opts)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) reconcilecontroller.Report); ok {
-		r0 = returnFunc(context1, pipeline, s, options)
+		r0 = returnFunc(ctx, p, root, opts)
 	} else {
 		r0 = ret.Get(0).(reconcilecontroller.Report)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, config.Pipeline, string, reconcilecontroller.Options) error); ok {
-		r1 = returnFunc(context1, pipeline, s, options)
+		r1 = returnFunc(ctx, p, root, opts)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -237,15 +237,15 @@ type MockReconciler_Bootstrap_Call struct {
 }
 
 // Bootstrap is a helper method to define mock.On call
-//   - context1 context.Context
-//   - pipeline config.Pipeline
-//   - s string
-//   - options reconcilecontroller.Options
-func (_e *MockReconciler_Expecter) Bootstrap(context1 any, pipeline any, s any, options any) *MockReconciler_Bootstrap_Call {
-	return &MockReconciler_Bootstrap_Call{Call: _e.mock.On("Bootstrap", context1, pipeline, s, options)}
+//   - ctx context.Context
+//   - p config.Pipeline
+//   - root string
+//   - opts reconcilecontroller.Options
+func (_e *MockReconciler_Expecter) Bootstrap(ctx any, p any, root any, opts any) *MockReconciler_Bootstrap_Call {
+	return &MockReconciler_Bootstrap_Call{Call: _e.mock.On("Bootstrap", ctx, p, root, opts)}
 }
 
-func (_c *MockReconciler_Bootstrap_Call) Run(run func(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options)) *MockReconciler_Bootstrap_Call {
+func (_c *MockReconciler_Bootstrap_Call) Run(run func(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options)) *MockReconciler_Bootstrap_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -278,14 +278,14 @@ func (_c *MockReconciler_Bootstrap_Call) Return(report reconcilecontroller.Repor
 	return _c
 }
 
-func (_c *MockReconciler_Bootstrap_Call) RunAndReturn(run func(context1 context.Context, pipeline config.Pipeline, s string, options reconcilecontroller.Options) (reconcilecontroller.Report, error)) *MockReconciler_Bootstrap_Call {
+func (_c *MockReconciler_Bootstrap_Call) RunAndReturn(run func(ctx context.Context, p config.Pipeline, root string, opts reconcilecontroller.Options) (reconcilecontroller.Report, error)) *MockReconciler_Bootstrap_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Poll provides a mock function for the type MockReconciler
-func (_mock *MockReconciler) Poll(context1 context.Context, pipeline config.Pipeline, s string) (citypes.TriggerOutput, error) {
-	ret := _mock.Called(context1, pipeline, s)
+func (_mock *MockReconciler) Poll(ctx context.Context, p config.Pipeline, root string) (citypes.TriggerOutput, error) {
+	ret := _mock.Called(ctx, p, root)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Poll")
@@ -294,15 +294,15 @@ func (_mock *MockReconciler) Poll(context1 context.Context, pipeline config.Pipe
 	var r0 citypes.TriggerOutput
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string) (citypes.TriggerOutput, error)); ok {
-		return returnFunc(context1, pipeline, s)
+		return returnFunc(ctx, p, root)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string) citypes.TriggerOutput); ok {
-		r0 = returnFunc(context1, pipeline, s)
+		r0 = returnFunc(ctx, p, root)
 	} else {
 		r0 = ret.Get(0).(citypes.TriggerOutput)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, config.Pipeline, string) error); ok {
-		r1 = returnFunc(context1, pipeline, s)
+		r1 = returnFunc(ctx, p, root)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -315,14 +315,14 @@ type MockReconciler_Poll_Call struct {
 }
 
 // Poll is a helper method to define mock.On call
-//   - context1 context.Context
-//   - pipeline config.Pipeline
-//   - s string
-func (_e *MockReconciler_Expecter) Poll(context1 any, pipeline any, s any) *MockReconciler_Poll_Call {
-	return &MockReconciler_Poll_Call{Call: _e.mock.On("Poll", context1, pipeline, s)}
+//   - ctx context.Context
+//   - p config.Pipeline
+//   - root string
+func (_e *MockReconciler_Expecter) Poll(ctx any, p any, root any) *MockReconciler_Poll_Call {
+	return &MockReconciler_Poll_Call{Call: _e.mock.On("Poll", ctx, p, root)}
 }
 
-func (_c *MockReconciler_Poll_Call) Run(run func(context1 context.Context, pipeline config.Pipeline, s string)) *MockReconciler_Poll_Call {
+func (_c *MockReconciler_Poll_Call) Run(run func(ctx context.Context, p config.Pipeline, root string)) *MockReconciler_Poll_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -350,14 +350,14 @@ func (_c *MockReconciler_Poll_Call) Return(triggerOutput citypes.TriggerOutput, 
 	return _c
 }
 
-func (_c *MockReconciler_Poll_Call) RunAndReturn(run func(context1 context.Context, pipeline config.Pipeline, s string) (citypes.TriggerOutput, error)) *MockReconciler_Poll_Call {
+func (_c *MockReconciler_Poll_Call) RunAndReturn(run func(ctx context.Context, p config.Pipeline, root string) (citypes.TriggerOutput, error)) *MockReconciler_Poll_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Status provides a mock function for the type MockReconciler
-func (_mock *MockReconciler) Status(context1 context.Context, pipeline config.Pipeline, s string) (reconcilecontroller.Report, error) {
-	ret := _mock.Called(context1, pipeline, s)
+func (_mock *MockReconciler) Status(ctx context.Context, p config.Pipeline, root string) (reconcilecontroller.Report, error) {
+	ret := _mock.Called(ctx, p, root)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Status")
@@ -366,15 +366,15 @@ func (_mock *MockReconciler) Status(context1 context.Context, pipeline config.Pi
 	var r0 reconcilecontroller.Report
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string) (reconcilecontroller.Report, error)); ok {
-		return returnFunc(context1, pipeline, s)
+		return returnFunc(ctx, p, root)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, config.Pipeline, string) reconcilecontroller.Report); ok {
-		r0 = returnFunc(context1, pipeline, s)
+		r0 = returnFunc(ctx, p, root)
 	} else {
 		r0 = ret.Get(0).(reconcilecontroller.Report)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, config.Pipeline, string) error); ok {
-		r1 = returnFunc(context1, pipeline, s)
+		r1 = returnFunc(ctx, p, root)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -387,14 +387,14 @@ type MockReconciler_Status_Call struct {
 }
 
 // Status is a helper method to define mock.On call
-//   - context1 context.Context
-//   - pipeline config.Pipeline
-//   - s string
-func (_e *MockReconciler_Expecter) Status(context1 any, pipeline any, s any) *MockReconciler_Status_Call {
-	return &MockReconciler_Status_Call{Call: _e.mock.On("Status", context1, pipeline, s)}
+//   - ctx context.Context
+//   - p config.Pipeline
+//   - root string
+func (_e *MockReconciler_Expecter) Status(ctx any, p any, root any) *MockReconciler_Status_Call {
+	return &MockReconciler_Status_Call{Call: _e.mock.On("Status", ctx, p, root)}
 }
 
-func (_c *MockReconciler_Status_Call) Run(run func(context1 context.Context, pipeline config.Pipeline, s string)) *MockReconciler_Status_Call {
+func (_c *MockReconciler_Status_Call) Run(run func(ctx context.Context, p config.Pipeline, root string)) *MockReconciler_Status_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -422,7 +422,7 @@ func (_c *MockReconciler_Status_Call) Return(report reconcilecontroller.Report, 
 	return _c
 }
 
-func (_c *MockReconciler_Status_Call) RunAndReturn(run func(context1 context.Context, pipeline config.Pipeline, s string) (reconcilecontroller.Report, error)) *MockReconciler_Status_Call {
+func (_c *MockReconciler_Status_Call) RunAndReturn(run func(ctx context.Context, p config.Pipeline, root string) (reconcilecontroller.Report, error)) *MockReconciler_Status_Call {
 	_c.Call.Return(run)
 	return _c
 }

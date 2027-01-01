@@ -137,6 +137,14 @@ const (
 
 var Phases = []string{PhaseSelfReconcile, PhaseEvaluate, PhaseStages}
 
+type Reconciler interface {
+	Bootstrap(ctx context.Context, p config.Pipeline, root string, opts Options) (Report, error)
+	Apply(ctx context.Context, p config.Pipeline, root string, opts Options) (Report, error)
+	Status(ctx context.Context, p config.Pipeline, root string) (Report, error)
+	Poll(ctx context.Context, p config.Pipeline, root string) (citypes.TriggerOutput, error)
+	Abandon(ctx context.Context, p config.Pipeline, root, tag string) (string, error)
+}
+
 type Controller struct {
 	caller engineadapter.Caller
 	git    gitadapter.Git
@@ -146,6 +154,8 @@ type Controller struct {
 	state   sync.Mutex
 	records sync.Mutex
 }
+
+var _ Reconciler = (*Controller)(nil)
 
 func New(caller engineadapter.Caller, git gitadapter.Git, now func() time.Time) (*Controller, error) {
 	if now == nil {

@@ -30,10 +30,18 @@ var (
 	ErrDigests   = errors.New("digest mismatch")
 )
 
+type Verifier interface {
+	Verify(digests string, paths []string) error
+	VerifyRegistryKey(secret, signature string) error
+	VerifyImageKey(secret, signature, publicKeys string) error
+}
+
 type Controller struct {
 	fs   fsadapter.FS
 	keys func() (engineregistry.Keys, error)
 }
+
+var _ Verifier = (*Controller)(nil)
 
 func New(fs fsadapter.FS, keys func() (engineregistry.Keys, error)) *Controller {
 	return &Controller{fs: fs, keys: keys}

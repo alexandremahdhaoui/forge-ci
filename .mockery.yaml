@@ -82,9 +82,16 @@ packages:
       Renderer:
       Talosconfig:
 
-  github.com/alexandremahdhaoui/forge-ci/internal/driver/clidriver:
+  github.com/alexandremahdhaoui/forge-ci/internal/controller/pipelinecontroller:
     config:
-      dir: internal/mocks/clidrivermock
-      pkgname: clidrivermock
+      dir: internal/mocks/pipelinecontrollermock
+      pkgname: pipelinecontrollermock
+    interfaces:
+      Pipeline:
+
+  github.com/alexandremahdhaoui/forge-ci/internal/controller/reconcilecontroller:
+    config:
+      dir: internal/mocks/reconcilecontrollermock
+      pkgname: reconcilecontrollermock
     interfaces:
       Reconciler:
