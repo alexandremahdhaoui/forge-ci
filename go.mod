@@ -5,7 +5,7 @@ module github.com/alexandremahdhaoui/forge-ci
 go 1.27.5
 
 require (
-	github.com/alexandremahdhaoui/forge v0.70.1-0.20261229170636-25a93735f539
+	github.com/alexandremahdhaoui/forge v0.76.1-0.20261231153942-618182405f63
 	github.com/alexandremahdhaoui/forge-revision-spec v0.49.0
 	github.com/cosi-project/runtime v1.17.1
 	github.com/google/go-containerregistry v0.22.1
