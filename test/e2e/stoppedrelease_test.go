@@ -166,10 +166,14 @@ func TestTheSameCommitsGoOutUnderTheNextNumberAfterAPersonGaveAReleaseUp(t *test
 		t.Run(name, func(t *testing.T) {
 			s := releaseThatStops(t, one.stop)
 
-			out := mustRun(t, s.root, "forge-ci", "release", "--abandon", "v0.1.1", "--config", "forge-ci.yaml", "--root", ".")
+			out, err := run(t, s.root, "forge-ci", "release", "--abandon", "v0.1.1", "--root", "nowhere")
+			require.Error(t, err, out)
+			require.Contains(t, out, filepath.Join(s.root, "nowhere"))
+
+			out = mustRun(t, s.root, "forge-ci", "release", "--abandon", "v0.1.1", "--config", "forge-ci.yaml", "--root", ".")
 			require.Contains(t, out, "gave release v0.1.1 up")
 
-			out, err := run(t, s.root, "forge-ci", "release", "--abandon", "v0.1.1", "--config", "forge-ci.yaml", "--root", ".")
+			out, err = run(t, s.root, "forge-ci", "release", "--abandon", "v0.1.1", "--config", "forge-ci.yaml", "--root", ".")
 			require.Error(t, err, out)
 
 			out, err = s.apply(t)

@@ -75,7 +75,7 @@ func TestADryRunPrintsAPlanAndWritesNothing(t *testing.T) {
 	}
 }
 
-func TestOnlyForceWritesASecretAgain(t *testing.T) {
+func TestOnlyABootstrapWithForceWritesASecretAgain(t *testing.T) {
 	fake, server := newGHFake(t)
 	t.Setenv("GITHUB_TOKEN", "pat-under-test")
 	t.Setenv("FORGE_CI_GITHUB_TOKEN", "pat-under-test")
@@ -94,18 +94,31 @@ func TestOnlyForceWritesASecretAgain(t *testing.T) {
 
 	mustRun(t, root, "forge-ci", "bootstrap", "--force")
 	assert.Len(t, fake.secrets, 2*once)
+
+	assert.Contains(t, mustRun(t, root, "forge-ci", "apply", "--force"), "alone: only a bootstrap writes it")
+	assert.Len(t, fake.secrets, 2*once)
 }
 
-func TestTheRootIsTheDirectoryOfTheRepositories(t *testing.T) {
-	root, _ := workspace(t, "true")
+func TestTheRootIsTheDirectoryOfTheRepositoriesAndOfARelativeState(t *testing.T) {
+	root, _ := bareWorkspace(t, "true")
 	require.NoError(t, os.Mkdir(filepath.Join(root, "pipeline"), 0o750))
-	require.NoError(t, os.Rename(filepath.Join(root, "forge-ci.yaml"), filepath.Join(root, "pipeline", "forge-ci.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(root, "forge-ci.yaml")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "pipeline", "forge-ci.yaml"), []byte(pipelineYAML(root, "state")), 0o600))
 
-	without := endingOf(t, root, "apply", "--config", "pipeline/forge-ci.yaml")
-	assert.Equal(t, 1, without.code, "%+v", without)
-	assert.Contains(t, without.stderr, filepath.Join(root, "pipeline", "demo-repo"))
+	for _, command := range []string{"apply", "status", "graph"} {
+		without := endingOf(t, root, command, "--config", "pipeline/forge-ci.yaml")
+		assert.Equal(t, 1, without.code, "%s: %+v", command, without)
+		assert.Contains(t, without.stderr, filepath.Join(root, "pipeline", "demo-repo"), command)
+	}
 
-	with := endingOf(t, root, "apply", "--config", "pipeline/forge-ci.yaml", "--root", ".")
-	assert.Equal(t, 0, with.code, "%+v", with)
-	assert.Contains(t, with.stdout, "default passed")
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "pipeline", "state")))
+
+	for _, one := range [][]string{
+		{"bootstrap", "created directory"}, {"apply", "default passed"}, {"status", "default passed"}, {"graph", ":::passed"}, {"poll", "changed: "},
+	} {
+		with := endingOf(t, root, one[0], "--config", "pipeline/forge-ci.yaml", "--root", ".")
+		assert.Equal(t, 0, with.code, "%s: %+v", one[0], with)
+		assert.Contains(t, with.stdout, one[1], one[0])
+		assert.NoDirExists(t, filepath.Join(root, "pipeline", "state"), one[0])
+	}
 }
